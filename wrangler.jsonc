@@ -1,0 +1,9 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "avif-trace",
+  "compatibility_date": "2026-12-01",
+  // Static assets only: `pnpm build` writes the site to dist/.
+  "assets": {
+    "directory": "./dist"
+  }
+}

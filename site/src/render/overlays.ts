@@ -1,0 +1,354 @@
+/**
+ * Overlay geometry: instanced rects and lines in decoded-image coordinates,
+ * each tagged with the step at which it appears.
+ */
+import { BLOCK_H, BLOCK_W, MODE_ANGLE, UV_CFL_PRED, isDirectional } from '../decode/av1.ts';
+import type { TraceResult } from '../decode/trace-protocol.ts';
+import { B, CDEF_BLK, CDEF_FB, F, LR_INFO, STAGE, T, TILE, V, W } from '../decode/trace-layout.ts';
+import type { OverlayId } from '../state.ts';
+import { type FrameTimeline, StepKind } from '../timeline.ts';
+
+export const INST_WORDS = 8;
+
+export const Kind = { Fill: 0, Outline: 1, Line: 2 } as const;
+
+export class InstanceList {
+  f32: Float32Array;
+  u32: Uint32Array;
+  count = 0;
+  constructor(capacity = 1024) {
+    this.f32 = new Float32Array(capacity * INST_WORDS);
+    this.u32 = new Uint32Array(this.f32.buffer);
+  }
+  push(x0: number, y0: number, x1: number, y1: number, colour: number, step: number, kind: number, width = 1) {
+    if ((this.count + 1) * INST_WORDS > this.f32.length) {
+      const f = new Float32Array(this.f32.length * 2);
+      f.set(this.f32);
+      this.f32 = f;
+      this.u32 = new Uint32Array(f.buffer);
+    }
+    const o = this.count++ * INST_WORDS;
+    this.f32[o] = x0;
+    this.f32[o + 1] = y0;
+    this.f32[o + 2] = x1;
+    this.f32[o + 3] = y1;
+    this.u32[o + 4] = colour >>> 0;
+    this.u32[o + 5] = step;
+    this.u32[o + 6] = kind;
+    this.f32[o + 7] = width;
+  }
+  get data() {
+    return this.f32.subarray(0, this.count * INST_WORDS);
+  }
+}
+
+export function rgba(r: number, g: number, b: number, a = 1): number {
+  return ((Math.round(a * 255) << 24) | (Math.round(b) << 16) | (Math.round(g) << 8) | Math.round(r)) >>> 0;
+}
+
+export function hsl(h: number, s: number, l: number, a = 1): number {
+  const f = (n: number) => {
+    const k = (n + h / 30) % 12;
+    const c = s * Math.min(l, 1 - l);
+    return 255 * (l - c * Math.max(-1, Math.min(k - 3, 9 - k, 1)));
+  };
+  return rgba(f(0), f(8), f(4), a);
+}
+
+/** A perceptual-ish ramp from dark blue through to yellow, for heatmaps. */
+export function heat(t: number, a = 0.6): number {
+  const x = Math.max(0, Math.min(1, t));
+  return hsl(250 - x * 200, 0.85, 0.3 + x * 0.35, a);
+}
+
+/** Mode colours, also used by the legend. */
+export function modeColour(yMode: number, flags: { palette: boolean; intrabc: boolean; inter: boolean; filterIntra: boolean }): number {
+  if (flags.intrabc) return rgba(255, 64, 160, 0.5);
+  if (flags.inter) return rgba(80, 200, 255, 0.45);
+  if (flags.palette) return rgba(255, 200, 0, 0.55);
+  if (flags.filterIntra) return rgba(255, 120, 40, 0.5);
+  if (yMode === 0) return rgba(120, 120, 120, 0.4);
+  if (isDirectional(yMode)) return hsl(MODE_ANGLE[yMode] * 1.5, 0.7, 0.55, 0.45);
+  if (yMode >= 9 && yMode <= 11) return rgba(80, 220, 120, 0.45);
+  if (yMode === 12) return rgba(200, 120, 255, 0.5);
+  return rgba(255, 255, 255, 0.3);
+}
+
+export const MODE_LEGEND: [string, number][] = [
+  ['DC', modeColour(0, { palette: false, intrabc: false, inter: false, filterIntra: false })],
+  ['Directional (hue = angle)', hsl(135, 0.7, 0.55, 0.8)],
+  ['Smooth', rgba(80, 220, 120, 0.8)],
+  ['Paeth', rgba(200, 120, 255, 0.8)],
+  ['Filter intra', rgba(255, 120, 40, 0.8)],
+  ['Palette', rgba(255, 200, 0, 0.8)],
+  ['Intra block copy', rgba(255, 64, 160, 0.8)],
+  ['Inter', rgba(80, 200, 255, 0.8)],
+];
+
+/** For each block and tx block in a coded image, the step at which it's shown. */
+export interface StepMaps {
+  blockStep: Int32Array;
+  txbStep: Int32Array;
+}
+
+const stepMapCache = new WeakMap<TraceResult, StepMaps[]>();
+
+export function stepMaps(res: TraceResult, image: number): StepMaps {
+  let list = stepMapCache.get(res);
+  if (!list) {
+    list = [];
+    stepMapCache.set(res, list);
+  }
+  if (list[image]) return list[image];
+  const tl = res.timeline;
+  const trace = res.traces[image];
+  const blockStep = new Int32Array(trace.arrays[V.BLOCK].length / W.BLOCK).fill(-1);
+  const txbStep = new Int32Array(trace.arrays[V.TXB].length / W.TXB).fill(-1);
+  for (let s = 0; s < tl.count; s++) {
+    if (tl.image[s] !== image) continue;
+    const k = tl.kind[s];
+    if (k === StepKind.Block) blockStep[tl.ref[s]] = s;
+    else if (k === StepKind.PredIntra || k === StepKind.Residual) txbStep[tl.ref[s]] = s;
+  }
+  list[image] = { blockStep, txbStep };
+  return list[image];
+}
+
+interface Placement {
+  offset: [number, number];
+  scale: [number, number];
+}
+
+export function buildOverlay(
+  res: TraceResult,
+  ft: FrameTimeline,
+  id: OverlayId,
+  place: Placement,
+): InstanceList {
+  const out = new InstanceList();
+  const trace = res.traces[ft.image];
+  const tl = res.timeline;
+  const blocks = trace.arrays[V.BLOCK];
+  const txbs = trace.arrays[V.TXB];
+  const fr = trace.arrays[V.FRAME].subarray(ft.frame * W.FRAME, (ft.frame + 1) * W.FRAME);
+  const bStart = fr[V.BLOCK] / W.BLOCK;
+  const bEnd = fr[F.ENDS + V.BLOCK] / W.BLOCK;
+  const { blockStep, txbStep } = stepMaps(res, ft.image);
+  const [ox, oy] = place.offset;
+  const [sx, sy] = place.scale;
+  const X = (x: number) => ox + x * sx;
+  const Y = (y: number) => oy + y * sy;
+
+  const blockRect = (i: number) => {
+    const o = i * W.BLOCK;
+    const x = blocks[o + B.MI_COL] * 4;
+    const y = blocks[o + B.MI_ROW] * 4;
+    const bs = blocks[o + B.BSIZE];
+    return [x, y, Math.min(x + BLOCK_W[bs], ft.codedWidth), Math.min(y + BLOCK_H[bs], ft.height)] as const;
+  };
+
+  switch (id) {
+    case 'blocks':
+      for (let i = bStart; i < bEnd; i++) {
+        const [x0, y0, x1, y1] = blockRect(i);
+        out.push(X(x0), Y(y0), X(x1), Y(y1), rgba(255, 255, 255, 0.5), blockStep[i], Kind.Outline, 1);
+      }
+      break;
+    case 'tx': {
+      const tStart = fr[V.TXB] / W.TXB;
+      const tEnd = fr[F.ENDS + V.TXB] / W.TXB;
+      for (let i = tStart; i < tEnd; i++) {
+        const o = i * W.TXB;
+        if (txbs[o + T.PLANE] !== 0) continue;
+        const x = txbs[o + T.X];
+        const y = txbs[o + T.Y];
+        const colour = txbs[o + T.EOB] ? rgba(0, 230, 255, 0.55) : rgba(0, 230, 255, 0.2);
+        out.push(X(x), Y(y), X(x + txbs[o + T.W]), Y(y + txbs[o + T.H]), colour, txbStep[i], Kind.Outline, 1);
+      }
+      break;
+    }
+    case 'modes':
+      for (let i = bStart; i < bEnd; i++) {
+        const o = i * W.BLOCK;
+        const [x0, y0, x1, y1] = blockRect(i);
+        const mode = blocks[o + B.Y_MODE];
+        const colour = modeColour(mode, {
+          palette: blocks[o + B.PAL_Y] > 0,
+          intrabc: blocks[o + B.INTRABC] > 0,
+          inter: blocks[o + B.IS_INTER] > 0,
+          filterIntra: blocks[o + B.FILTER_INTRA] >= 0,
+        });
+        out.push(X(x0), Y(y0), X(x1), Y(y1), colour, blockStep[i], Kind.Fill);
+        if (!blocks[o + B.IS_INTER] && !blocks[o + B.INTRABC] && isDirectional(mode) && blocks[o + B.PAL_Y] === 0) {
+          const angle = ((MODE_ANGLE[mode] + blocks[o + B.ANGLE_Y] * 3) * Math.PI) / 180;
+          const cx = (x0 + x1) / 2;
+          const cy = (y0 + y1) / 2;
+          const r = Math.min(x1 - x0, y1 - y0) * 0.4;
+          // Prediction comes from the direction the angle points to (above/left).
+          out.push(X(cx - Math.cos(angle) * r), Y(cy + Math.sin(angle) * r), X(cx + Math.cos(angle) * r), Y(cy - Math.sin(angle) * r), rgba(255, 255, 255, 0.8), blockStep[i], Kind.Line, 1.5);
+        }
+        if (blocks[o + B.UV_MODE] === UV_CFL_PRED && x1 - x0 >= 8) {
+          out.push(X(x0 + 1), Y(y0 + 1), X(x0 + 3), Y(y0 + 3), rgba(255, 60, 60, 0.9), blockStep[i], Kind.Fill);
+        }
+      }
+      break;
+    case 'bits': {
+      const densities: number[] = [];
+      const items: [number, number, number, number, number, number][] = [];
+      for (let i = bStart; i < bEnd; i++) {
+        const s = blockStep[i];
+        if (s < 0) continue;
+        const next = i + 1 < bEnd ? blockStep[i + 1] : ft.tileStepEnd;
+        const bits = tl.bitsBefore[next] - tl.bitsBefore[s];
+        const [x0, y0, x1, y1] = blockRect(i);
+        const density = bits / Math.max(1, (x1 - x0) * (y1 - y0));
+        densities.push(density);
+        items.push([x0, y0, x1, y1, density, s]);
+      }
+      densities.sort((a, b) => a - b);
+      const hi = densities[Math.floor(densities.length * 0.98)] || 1;
+      for (const [x0, y0, x1, y1, density, s] of items) {
+        out.push(X(x0), Y(y0), X(x1), Y(y1), heat(Math.sqrt(density / hi), 0.65), s, Kind.Fill);
+      }
+      break;
+    }
+    case 'qindex': {
+      let lo = Infinity;
+      let hi = -Infinity;
+      for (let i = bStart; i < bEnd; i++) {
+        const q = blocks[i * W.BLOCK + B.QINDEX];
+        lo = Math.min(lo, q);
+        hi = Math.max(hi, q);
+      }
+      for (let i = bStart; i < bEnd; i++) {
+        const q = blocks[i * W.BLOCK + B.QINDEX];
+        const [x0, y0, x1, y1] = blockRect(i);
+        out.push(X(x0), Y(y0), X(x1), Y(y1), heat(hi > lo ? (q - lo) / (hi - lo) : 0.5, 0.55), blockStep[i], Kind.Fill);
+      }
+      break;
+    }
+    case 'skip':
+      for (let i = bStart; i < bEnd; i++) {
+        if (!blocks[i * W.BLOCK + B.SKIP]) continue;
+        const [x0, y0, x1, y1] = blockRect(i);
+        out.push(X(x0), Y(y0), X(x1), Y(y1), rgba(40, 255, 120, 0.4), blockStep[i], Kind.Fill);
+      }
+      break;
+    case 'vectors':
+      for (let i = bStart; i < bEnd; i++) {
+        const o = i * W.BLOCK;
+        if (!blocks[o + B.IS_INTER] && !blocks[o + B.INTRABC]) continue;
+        const [x0, y0, x1, y1] = blockRect(i);
+        const cx = (x0 + x1) / 2;
+        const cy = (y0 + y1) / 2;
+        // Vectors are in 1/8 pixels and point to the source of the prediction.
+        const dx = blocks[o + B.MV0_COL] / 8;
+        const dy = blocks[o + B.MV0_ROW] / 8;
+        const colour = blocks[o + B.INTRABC] ? rgba(255, 64, 160, 0.9) : rgba(80, 200, 255, 0.9);
+        out.push(X(cx), Y(cy), X(cx + dx), Y(cy + dy), colour, blockStep[i], Kind.Line, 1.5);
+        out.push(X(cx + dx) - 1, Y(cy + dy) - 1, X(cx + dx) + 1, Y(cy + dy) + 1, colour, blockStep[i], Kind.Fill);
+        if (blocks[o + B.INTRABC]) {
+          // The source region.
+          out.push(X(x0 + dx), Y(y0 + dy), X(x1 + dx), Y(y1 + dy), rgba(255, 64, 160, 0.5), blockStep[i], Kind.Outline, 1);
+        }
+      }
+      break;
+    case 'deblock': {
+      const edges = trace.arrays[V.EDGE];
+      const eStart = fr[V.EDGE] / W.EDGE;
+      const eEnd = fr[F.ENDS + V.EDGE] / W.EDGE;
+      const rangeV = ft.filterSteps[STAGE.DEBLOCK_V];
+      const rangeH = ft.filterSteps[STAGE.DEBLOCK_H];
+      for (let i = eStart; i < eEnd; i++) {
+        const o = i * W.EDGE;
+        const plane = edges[o] & 3;
+        if (plane !== 0) continue;
+        const dir = edges[o] >> 2;
+        const x = edges[o + 1];
+        const y = edges[o + 2];
+        const len = edges[o + 3] & 255;
+        const range = dir === 0 ? rangeV : rangeH;
+        if (!range) continue;
+        const row = Math.min(range[1] - range[0] - 1, Math.floor(y / ft.filterRowHeight));
+        const step = range[0] + row;
+        const colour = len >= 14 ? rgba(255, 140, 0, 0.8) : len >= 8 ? rgba(120, 255, 80, 0.8) : rgba(80, 160, 255, 0.8);
+        if (dir === 0) out.push(X(x), Y(y), X(x), Y(y + 4), colour, step, Kind.Line, 1.5);
+        else out.push(X(x), Y(y), X(x + 4), Y(y), colour, step, Kind.Line, 1.5);
+      }
+      break;
+    }
+    case 'cdef': {
+      const fbs = trace.arrays[V.CDEF_FB];
+      const cb = trace.arrays[V.CDEF_BLK];
+      const range = ft.filterSteps[STAGE.CDEF];
+      if (!range) break;
+      // CDEF records belong to this frame: they're written between this frame's
+      // other records, so use the frame's array range.
+      const fStart = fr[V.CDEF_FB] / W.CDEF_FB;
+      const fEnd = fr[F.ENDS + V.CDEF_FB] / W.CDEF_FB;
+      for (let i = fStart; i < fEnd; i++) {
+        const o = i * W.CDEF_FB;
+        const strength = fbs[o + CDEF_FB.STRENGTH_IDX];
+        const yPri = fbs[o + CDEF_FB.Y_PRI];
+        const ySec = fbs[o + CDEF_FB.Y_SEC];
+        const row = Math.min(range[1] - range[0] - 1, Math.floor((fbs[o + CDEF_FB.FBR] * 64) / ft.filterRowHeight));
+        const step = range[0] + row;
+        const x0 = fbs[o + CDEF_FB.FBC] * 64;
+        const y0 = fbs[o + CDEF_FB.FBR] * 64;
+        out.push(X(x0), Y(y0), X(Math.min(x0 + 64, ft.codedWidth)), Y(Math.min(y0 + 64, ft.height)), rgba(255, 255, 255, 0.25), step, Kind.Outline, 1);
+        if (strength < 0 || (yPri === 0 && ySec === 0)) continue;
+        const colour = hsl(40 + yPri * 12, 0.9, 0.6, 0.85);
+        const start = fbs[o + CDEF_FB.BLK_START];
+        const n = fbs[o + CDEF_FB.BLK_COUNT];
+        for (let k = start; k < start + n; k++) {
+          const bo = k * W.CDEF_BLK;
+          const cx = cb[bo + CDEF_BLK.BX8] * 8 + 4;
+          const cy = cb[bo + CDEF_BLK.BY8] * 8 + 4;
+          const a = ((45 - cb[bo + CDEF_BLK.DIR] * 22.5) * Math.PI) / 180;
+          out.push(X(cx - Math.cos(a) * 3), Y(cy + Math.sin(a) * 3), X(cx + Math.cos(a) * 3), Y(cy - Math.sin(a) * 3), colour, step, Kind.Line, 1.25);
+        }
+      }
+      break;
+    }
+    case 'lr': {
+      const range = ft.filterSteps[STAGE.LR];
+      if (!range) break;
+      const unit = fr[F.LR_UNIT_SIZE];
+      const cols = fr[F.LR_HORZ_UNITS];
+      const info = trace.arrays[V.LR_INFO];
+      for (let i = 0; i < info.length; i += W.LR_INFO) {
+        if (info[i + LR_INFO.FRAME] !== ft.frame || info[i + LR_INFO.PLANE] !== 0) continue;
+        const u = info[i + LR_INFO.UNIT];
+        const type = info[i + LR_INFO.TYPE];
+        const x0 = (u % cols) * unit;
+        const y0 = Math.floor(u / cols) * unit;
+        const x1 = Math.min(x0 + unit, ft.width);
+        const y1 = Math.min(y0 + unit, ft.height);
+        const row = Math.min(range[1] - range[0] - 1, Math.floor(y0 / ft.filterRowHeight));
+        const colour = type === 1 ? rgba(180, 100, 255, 0.3) : type === 2 ? rgba(60, 220, 140, 0.3) : rgba(0, 0, 0, 0);
+        out.push(X(x0), Y(y0), X(x1), Y(y1), colour, range[0] + row, Kind.Fill);
+        out.push(X(x0), Y(y0), X(x1), Y(y1), rgba(255, 255, 255, 0.4), range[0] + row, Kind.Outline, 1);
+      }
+      break;
+    }
+    case 'tiles': {
+      const tiles = trace.arrays[V.TILE];
+      const sb = fr[F.SB_SIZE];
+      const cols = fr[F.TILE_COLS];
+      const rows = fr[F.TILE_ROWS];
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const x0 = fr[F.TILE_COL_START + c] * sb;
+          const x1 = Math.min(fr[F.TILE_COL_START + c + 1] * sb, ft.codedWidth);
+          const y0 = fr[F.TILE_ROW_START + r] * sb;
+          const y1 = Math.min(fr[F.TILE_ROW_START + r + 1] * sb, ft.height);
+          out.push(X(x0), Y(y0), X(x1), Y(y1), rgba(255, 220, 0, 0.8), ft.tileStepStart, Kind.Outline, 2);
+        }
+      }
+      void tiles;
+      void TILE;
+      break;
+    }
+  }
+  return out;
+}

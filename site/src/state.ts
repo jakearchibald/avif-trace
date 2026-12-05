@@ -1,0 +1,148 @@
+/** App state, as signals. */
+import { computed, effect, signal } from '@preact/signals';
+import type { TraceResponse, TraceResult } from './decode/trace-protocol.ts';
+import { StepKind } from './timeline.ts';
+
+export interface LoadedFile {
+  name: string;
+  bytes: Uint8Array;
+}
+
+export const file = signal<LoadedFile | null>(null);
+export const status = signal<string | null>(null);
+export const error = signal<string | null>(null);
+export const result = signal<TraceResult | null>(null);
+/** The browser's own decode of the file, drawn behind ours. */
+export const ghost = signal<ImageBitmap | null>(null);
+
+/** The current step: everything up to and including it has been decoded. */
+export const step = signal(0);
+export const playing = signal(false);
+/** Steps per second when playing. */
+export const speed = signal(600);
+
+export type PlaneView = 'rgb' | 'y' | 'u' | 'v' | 'pred' | 'residual' | 'diff';
+export const planeView = signal<PlaneView>('rgb');
+export const ghostOpacity = signal(0.25);
+/** Multiplier for residual and difference views. */
+export const gain = signal(4);
+
+export type OverlayId =
+  | 'blocks'
+  | 'tx'
+  | 'modes'
+  | 'bits'
+  | 'qindex'
+  | 'skip'
+  | 'vectors'
+  | 'deblock'
+  | 'cdef'
+  | 'lr'
+  | 'tiles';
+export const overlays = signal<ReadonlySet<OverlayId>>(new Set(['blocks']));
+
+export function toggleOverlay(id: OverlayId) {
+  const next = new Set(overlays.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  overlays.value = next;
+}
+
+/** View transform: image pixels to CSS pixels. */
+export const zoom = signal(1);
+export const pan = signal({ x: 0, y: 0 });
+/** Set when the view should be refitted to the image. */
+export const fitRequest = signal(0);
+
+/** The image position (decoded luma pixels) under the pointer. */
+export const hoverPos = signal<{ x: number; y: number } | null>(null);
+/** A pinned block (clicked), as a block index in a coded image. */
+export const pinned = signal<{ image: number; block: number } | null>(null);
+
+export const timeline = computed(() => result.value?.timeline ?? null);
+export const currentStage = computed(() => {
+  const tl = timeline.value;
+  if (!tl) return null;
+  return tl.stages[tl.stage[Math.min(step.value, tl.count - 1)]];
+});
+
+export function setStep(s: number) {
+  const tl = timeline.value;
+  if (!tl) return;
+  step.value = Math.max(0, Math.min(tl.count - 1, Math.round(s)));
+}
+
+let worker: Worker | undefined;
+
+export async function openFile(f: LoadedFile) {
+  playing.value = false;
+  file.value = f;
+  result.value = null;
+  error.value = null;
+  ghost.value?.close();
+  ghost.value = null;
+  pinned.value = null;
+  status.value = 'Starting…';
+  createImageBitmap(new Blob([f.bytes as BlobPart], { type: 'image/avif' }), { colorSpaceConversion: 'none' })
+    .then((bmp) => {
+      if (file.value === f) ghost.value = bmp;
+    })
+    .catch(() => {
+      // The browser couldn't decode it; there's just no ghost.
+    });
+
+  worker?.terminate();
+  worker = new Worker(new URL('./decode/trace.worker.ts', import.meta.url), { type: 'module' });
+  const w = worker;
+  w.onmessage = ({ data }: MessageEvent<TraceResponse>) => {
+    if (w !== worker) return;
+    if (data.type === 'progress') status.value = data.message;
+    else if (data.type === 'error') {
+      status.value = null;
+      error.value = data.message;
+    } else {
+      status.value = null;
+      result.value = data.result;
+      // Start at the first tile step, which is where it gets interesting.
+      const tl = data.result.timeline;
+      const firstBlock = tl.kind.indexOf(StepKind.Block);
+      step.value = Math.max(0, firstBlock - 1);
+      fitRequest.value++;
+      console.info(`Traced in ${Math.round(data.ms)} ms: ${tl.count} steps, ${tl.totalBits / 8} bytes.`);
+    }
+  };
+  w.postMessage({ type: 'trace', bytes: f.bytes.slice() });
+}
+
+export async function openExample(name: string) {
+  status.value = 'Downloading…';
+  const res = await fetch(`./examples/${name}`);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  await openFile({ name, bytes });
+}
+
+// Playback.
+let raf = 0;
+effect(() => {
+  cancelAnimationFrame(raf);
+  if (!playing.value) return;
+  let last = performance.now();
+  let carry = 0;
+  const tick = (now: number) => {
+    const tl = timeline.value;
+    if (!tl) return;
+    carry += ((now - last) / 1000) * speed.value;
+    last = now;
+    const n = Math.floor(carry);
+    carry -= n;
+    if (n) {
+      if (step.value >= tl.count - 1) {
+        playing.value = false;
+        return;
+      }
+      setStep(step.value + n);
+    }
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+});
