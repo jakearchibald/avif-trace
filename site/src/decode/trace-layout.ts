@@ -30,8 +30,9 @@ export const W = {
   PART: 6,
   LRU: 4,
   BLOCK: 44,
-  TXB: 26,
-  COEF: 2,
+  TXB: 27,
+  /** Scan index, raster position, level, step, value. */
+  COEF: 5,
   PAL: 1,
   EDGE: 4,
   CDEF_FB: 10,
@@ -130,6 +131,8 @@ export const T = {
   N_BOTTOMLEFT: 24,
   /** Into V.INTRA_EDGE. */
   EDGE_OFFSET: 25,
+  /** Dequantised values are (level × step) >> this. */
+  TX_SHIFT: 26,
 } as const;
 
 export const CDEF_FB = {

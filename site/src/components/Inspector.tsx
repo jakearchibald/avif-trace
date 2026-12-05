@@ -13,7 +13,6 @@ import {
   REF_FRAMES,
   RESTORATION_TYPES,
   TX_SIZES,
-  TX_TYPES,
   UV_CFL_PRED,
   UV_MODES,
   Y_MODES,
@@ -22,12 +21,14 @@ import { CATEGORY_LABELS, type Category } from '../decode/names.ts';
 import { B, F, T, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import { COMPOSE_EXPLANATIONS } from '../explanations.ts';
-import { coefficients, formatBits, headerReads, symbols } from '../inspect.ts';
+import { formatBits, headerReads, symbols } from '../inspect.ts';
 import { colourInfo, yuvToRgb } from '../render/colour.ts';
 import { framesAt } from '../render/scene.ts';
-import { hoverPos, pinned, planeView, result, step } from '../state.ts';
+import { hoverPos, planeView, result, step } from '../state.ts';
 import { StepKind, stepBits } from '../timeline.ts';
+import { BlockCopy } from './BlockCopy.tsx';
 import { PredictionSources } from './PredictionSources.tsx';
+import { ResidualBuild } from './ResidualBuild.tsx';
 import { frameAtPoint } from './Viewer.tsx';
 
 type Row = [string, ComponentChildren];
@@ -168,33 +169,6 @@ function Symbols({ res, image, from, to }: { res: TraceResult; image: number; fr
   );
 }
 
-function Coefficients({ res, image, txb }: { res: TraceResult; image: number; txb: number }) {
-  const c = coefficients(res, image, txb);
-  let max = 1;
-  for (const v of c.grid) max = Math.max(max, Math.abs(v));
-  const cell = Math.max(6, Math.min(22, Math.floor(260 / c.w)));
-  return (
-    <>
-      <h3>Coefficients</h3>
-      <p class="muted">
-        {TX_SIZES[c.txSize]} {TX_TYPES[c.txType] ?? ''}, {c.eob} coded (end of block). Dequantised; the top-left is the
-        lowest frequency.
-      </p>
-      <div class="coefs" style={{ gridTemplateColumns: `repeat(${c.w}, ${cell}px)` }}>
-        {Array.from(c.grid, (v, i) => {
-          const t = Math.sqrt(Math.abs(v) / max);
-          const bg = v === 0 ? 'transparent' : v > 0 ? `rgba(255,140,60,${0.15 + t * 0.85})` : `rgba(60,160,255,${0.15 + t * 0.85})`;
-          return (
-            <span key={i} style={{ background: bg, height: `${cell}px` }} title={`(${i % c.w}, ${Math.floor(i / c.w)}): ${v}`}>
-              {cell >= 18 && v ? v : ''}
-            </span>
-          );
-        })}
-      </div>
-    </>
-  );
-}
-
 function filterRows(res: TraceResult, image: number, frame: number, stageKind: string): Row[] {
   const f = res.traces[image].arrays[V.FRAME].subarray(frame * W.FRAME, (frame + 1) * W.FRAME);
   switch (stageKind) {
@@ -287,16 +261,23 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
         <>
           <BitsLine res={res} s={s} />
           <Rows rows={blockRows(res, image, ref)} />
+          <BlockCopy res={res} image={image} block={ref} />
           <Symbols res={res} image={image} from={tl.symStart[s]} to={tl.symEnd[s]} />
         </>
       );
-    case StepKind.PredInter:
+    case StepKind.PredInter: {
+      const intrabc = res.traces[image].arrays[V.BLOCK][ref * W.BLOCK + B.INTRABC];
       return (
         <>
-          <p>The block’s prediction is made from a reference frame (here, the previous layer), using its motion vector.</p>
+          {intrabc ? (
+            <BlockCopy res={res} image={image} block={ref} />
+          ) : (
+            <p>The block’s prediction is made from a reference frame (here, the previous layer), using its motion vector.</p>
+          )}
           <Rows rows={blockRows(res, image, ref)} />
         </>
       );
+    }
     case StepKind.PredIntra:
     case StepKind.Residual: {
       const t = res.traces[image].arrays[V.TXB];
@@ -313,8 +294,8 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
           </p>
           <BitsLine res={res} s={s} />
           <Symbols res={res} image={image} from={tl.symStart[s]} to={tl.symEnd[s]} />
-          {!t[o + T.IS_INTER] ? <PredictionSources res={res} image={image} txb={ref} /> : null}
-          {!isPred && t[o + T.EOB] > 0 ? <Coefficients res={res} image={image} txb={ref} /> : null}
+          {!t[o + T.IS_INTER] ? <PredictionSources res={res} image={image} txb={ref} /> : <BlockCopy res={res} image={image} block={t[o + T.BLOCK]} />}
+          {!isPred && t[o + T.EOB] > 0 ? <ResidualBuild key={`${image}/${ref}`} res={res} image={image} txb={ref} step={s} /> : null}
         </>
       );
     }
@@ -365,26 +346,19 @@ function YuvMatrix({ res }: { res: TraceResult }) {
 
 function Hovered({ res }: { res: TraceResult }) {
   const info = useComputed(() => {
-    const p = pinned.value;
-    if (p) return { image: p.image, block: p.block, pinned: true, x: -1, y: -1 };
     const h = hoverPos.value;
     if (!h) return null;
     const draws = framesAt(res, Math.min(step.value, res.timeline.count - 1), planeView.value);
     const hit = frameAtPoint(res, draws, h.x, h.y);
     if (!hit) return null;
-    return { image: hit.draw.image, block: hit.block, pinned: false, x: Math.floor(hit.x), y: Math.floor(hit.y) };
+    return { image: hit.draw.image, block: hit.block, x: Math.floor(hit.x), y: Math.floor(hit.y) };
   });
   const v = info.value;
   if (!v) return <p class="muted">Hover over the image to see the block under the pointer. Click a block to jump to it.</p>;
   return (
     <>
       <h2>
-        {v.pinned ? 'Selected block' : `Under the pointer (${v.x}, ${v.y})`}
-        {v.pinned ? (
-          <button type="button" class="link" onClick={() => (pinned.value = null)}>
-            clear
-          </button>
-        ) : null}
+        Under the pointer ({v.x}, {v.y})
       </h2>
       {v.block >= 0 ? <Rows rows={blockRows(res, v.image, v.block)} /> : <p class="muted">No block here.</p>}
     </>

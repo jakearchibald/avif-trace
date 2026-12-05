@@ -1,9 +1,9 @@
 diff --git a/aom_dsp/aom_trace.h b/aom_dsp/aom_trace.h
 new file mode 100644
-index 0000000..47a3569
+index 0000000..0d9a985
 --- /dev/null
 +++ b/aom_dsp/aom_trace.h
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,116 @@
 +/*
 + * AVIF trace hooks. These are called from the decoder when CONFIG_TRACE is
 + * enabled, and implemented by the embedding application (avif-trace's
@@ -83,8 +83,13 @@ index 0000000..47a3569
 +                     int edge_filter, int edge_filter_type, int n_top,
 +                     int n_topright, int n_left, int n_bottomleft);
 +
-+// Dequantised coefficients, just before the inverse transform. `dqcoeff` has
-+// (scan_line + 1) entries in raster order.
++// One non-zero coefficient as it's dequantised: its scan index and raster
++// position, the signed quantised level, the step it's multiplied by, the
++// shift applied after, and the resulting (clamped) value.
++void aom_trace_coef(int scan_idx, int pos, int level, int dqv, int shift,
++                    int value);
++
++// The transform type and end of block, just before the inverse transform.
 +void aom_trace_coeffs(int plane, const int32_t *dqcoeff, int scan_line,
 +                      int eob, int tx_type, int tx_size);
 +
@@ -607,6 +612,32 @@ index b6ee3ac..31266ed 100644
 +    if (do_loop_restoration)
 +      aom_trace_stage(AOM_TRACE_STAGE_LR, &cm->cur_frame->buf);
  #endif
+   }
+ 
+diff --git a/av1/decoder/decodetxb.c b/av1/decoder/decodetxb.c
+index e37f239..6ce9fdf 100644
+--- a/av1/decoder/decodetxb.c
++++ b/av1/decoder/decodetxb.c
+@@ -11,6 +11,10 @@
+ 
+ #include "av1/decoder/decodetxb.h"
+ 
++#if CONFIG_TRACE
++#include "aom_dsp/aom_trace.h"
++#endif
++
+ #include "aom_ports/mem.h"
+ #include "av1/common/idct.h"
+ #include "av1/common/scan.h"
+@@ -310,6 +314,10 @@ static uint8_t read_coeffs_txb(const AV1_COMMON *const cm,
+         dq_coeff = -dq_coeff;
+       }
+       tcoeffs[pos] = clamp(dq_coeff, min_value, max_value);
++#if CONFIG_TRACE
++      aom_trace_coef(c, pos, sign ? -level : level,
++                     get_dqv(dequant, scan[c], iqmatrix), shift, tcoeffs[pos]);
++#endif
+     }
    }
  
 diff --git a/av1/decoder/obu.c b/av1/decoder/obu.c

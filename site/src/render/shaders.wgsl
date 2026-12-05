@@ -179,8 +179,10 @@ struct Draw {
   isAlpha: u32,
   hasAlpha: u32,
   alphaMax: f32,
-  pad0: f32,
-  pad1: vec2f,
+  // A plane (1-based; 0 for none) whose reconstruction is replaced inside
+  // patchRect (x, y, w, h in that plane's pixels) by patchTex.
+  patchPlane: u32,
+  patchRect: vec4i,
 }
 
 @group(1) @binding(0) var texA0: texture_2d<u32>;
@@ -194,8 +196,15 @@ struct Draw {
 @group(1) @binding(8) var order2: texture_2d<u32>;
 @group(1) @binding(9) var alphaTex: texture_2d<u32>;
 @group(1) @binding(10) var<uniform> d: Draw;
+@group(2) @binding(0) var patchTex: texture_2d<u32>;
 
 fn texel(texSet: u32, p: u32, c: vec2i) -> u32 {
+  if (texSet == 1u && d.patchPlane == p + 1u) {
+    let q = c - d.patchRect.xy;
+    if (all(q >= vec2i(0)) && all(q < d.patchRect.zw)) {
+      return textureLoad(patchTex, q, 0).r;
+    }
+  }
   if (texSet == 0u) {
     switch p {
       case 0u: { return textureLoad(texA0, clamp(c, vec2i(0), vec2i(textureDimensions(texA0)) - 1), 0).r; }

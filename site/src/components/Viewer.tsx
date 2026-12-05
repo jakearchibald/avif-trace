@@ -1,12 +1,10 @@
 import { effect } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { blockAt } from '../inspect.ts';
-import { sourceMarks } from '../predict/at-step.ts';
+import { copyMarksAt, sourceMarks } from '../predict/at-step.ts';
 import { stepMaps } from '../render/overlays.ts';
 import { Renderer, requestDevice } from '../render/renderer.ts';
 import { apply, type FrameDraw, framesAt, geometry, highlightAt, invert } from '../render/scene.ts';
-import { BLOCK_H, BLOCK_W } from '../decode/av1.ts';
-import { B, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import {
   error,
@@ -17,7 +15,7 @@ import {
   hoverPos,
   overlays,
   pan,
-  pinned,
+  patch,
   planeView,
   result,
   setStep,
@@ -59,23 +57,8 @@ export function Viewer() {
       if (res) {
         const draws = framesAt(res, Math.min(s, res.timeline.count - 1), planeView.peek());
         highlight = highlightAt(res, s, draws);
-        marks = sourceMarks(res, Math.min(s, res.timeline.count - 1), draws);
-        const pin = pinned.peek();
-        const d = pin && draws.find((d) => d.image === pin.image);
-        if (pin && d) {
-          const b = res.traces[pin.image].arrays[V.BLOCK];
-          const o = pin.block * W.BLOCK;
-          const sx = d.size[0] / d.ft.width;
-          const sy = d.size[1] / d.ft.height;
-          const x = b[o + B.MI_COL] * 4;
-          const y = b[o + B.MI_ROW] * 4;
-          highlight.push([
-            d.offset[0] + x * sx,
-            d.offset[1] + y * sy,
-            d.offset[0] + (x + BLOCK_W[b[o + B.BSIZE]]) * sx,
-            d.offset[1] + (y + BLOCK_H[b[o + B.BSIZE]]) * sy,
-          ]);
-        }
+        const at = Math.min(s, res.timeline.count - 1);
+        marks = [...sourceMarks(res, at, draws), ...copyMarksAt(res, at, draws)];
       }
       renderer.render({
         step: s,
@@ -87,6 +70,7 @@ export function Viewer() {
         overlays: overlays.peek(),
         highlight,
         marks,
+        patch: patch.peek(),
       });
     };
     const schedule = () => {
@@ -153,7 +137,7 @@ export function Viewer() {
       }),
       effect(() => {
         // Subscribe to everything the drawing reads.
-        void [step.value, planeView.value, zoom.value, pan.value, ghostOpacity.value, gain.value, overlays.value, pinned.value];
+        void [step.value, planeView.value, zoom.value, pan.value, ghostOpacity.value, gain.value, overlays.value, patch.value];
         schedule();
       }),
     ];
@@ -209,14 +193,11 @@ export function Viewer() {
     drag.current = null;
     if (!d || d.moved) return;
     const p = decodedAt(e);
-    if (!p) {
-      pinned.value = null;
-      return;
-    }
+    if (!p) return;
     const tl = p.res.timeline;
     const hit = frameAtPoint(p.res, framesAt(p.res, Math.min(step.peek(), tl.count - 1), planeView.peek()), p.x, p.y);
     if (!hit || hit.block < 0) return;
-    pinned.value = { image: hit.draw.image, block: hit.block };
+    // Clicking a block seeks to it: its step shows everything about it.
     const s = stepMaps(p.res, hit.draw.image).blockStep[hit.block];
     if (s >= 0) setStep(s);
   };

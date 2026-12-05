@@ -149,6 +149,8 @@ export function checkLayout(mod: TraceModule): string[] {
     W.GRAIN,
     T.EDGE_OFFSET,
     V.GRAIN, // V_COUNT
+    W.COEF,
+    T.TX_SHIFT,
   ];
   const problems: string[] = [];
   expected.forEach((v, i) => {

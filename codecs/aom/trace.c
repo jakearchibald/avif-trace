@@ -59,7 +59,8 @@ enum {
   PART_W = 6,    // frame, sym_start, mi_row, mi_col, bsize, partition
   LRU_W = 4,     // frame, sym_start, plane, unit
   BLOCK_W = 44,  // see block_end
-  TXB_W = 26,    // see txb_begin
+  TXB_W = 27,    // see txb_begin
+  COEF_W = 5,    // scan index, raster position, level, step, value
   EDGE_W = 4,    // plane | dir << 2, x, y, length | level << 8
   CDEF_FB_W = 10,
   CDEF_BLK_W = 4,  // by8, bx8, dir, var
@@ -75,7 +76,7 @@ enum {
   V_LRU,
   V_BLOCK,
   V_TXB,
-  V_COEF,  // pairs: raster position, value
+  V_COEF,  // see COEF_W, in scan order
   V_PAL,   // palette colours
   V_EDGE,
   V_CDEF_FB,
@@ -491,7 +492,7 @@ enum {
   T_TX_SIZE,
   T_TX_TYPE,  // -1 when no coefficients were coded
   T_EOB,
-  T_COEF_OFFSET,  // in pairs
+  T_COEF_OFFSET,  // in COEF_W records
   T_COEF_COUNT,
   T_IS_INTER,
   T_HAS_PRED,  // intra: the prediction for this tx block is captured
@@ -507,6 +508,7 @@ enum {
   T_N_LEFT,
   T_N_BOTTOMLEFT,
   T_EDGE_OFFSET,  // into V_INTRA_EDGE: above[-1], above[0..], then left[0..]
+  T_TX_SHIFT,     // dequantised values are (level × step) >> this
 };
 
 // The position of `ptr` within plane `plane` of xd's frame buffer.
@@ -539,7 +541,7 @@ void aom_trace_txb_begin(int plane, int blk_row, int blk_col, int tx_size,
   t[T_H] = tx_size_high[tx_size];
   t[T_TX_SIZE] = tx_size;
   t[T_TX_TYPE] = -1;
-  t[T_COEF_OFFSET] = vecs[V_COEF].len / 2;
+  t[T_COEF_OFFSET] = vecs[V_COEF].len / COEF_W;
   t[T_IS_INTER] = is_inter;
   // The position is filled in from the block's plane origin, which is known
   // once the block's mode info is set up (it always is by now).
@@ -634,24 +636,30 @@ void aom_trace_pred(const void *xd_, int plane, const uint8_t *dst, int w,
   }
 }
 
+void aom_trace_coef(int scan_idx, int pos, int level, int dqv, int shift,
+                    int value) {
+  if (!tracing || cur_txb < 0) return;
+  int32_t *t = rec(V_TXB, cur_txb, TXB_W);
+  t[T_COEF_COUNT]++;
+  t[T_TX_SHIFT] = shift;
+  int32_t *c = vec_push(&vecs[V_COEF], COEF_W);
+  c[0] = scan_idx;
+  c[1] = pos;
+  c[2] = level;
+  c[3] = dqv;
+  c[4] = value;
+}
+
 void aom_trace_coeffs(int plane, const int32_t *dqcoeff, int scan_line,
                       int eob, int tx_type, int tx_size) {
   (void)plane;
   (void)tx_size;
+  (void)dqcoeff;
+  (void)scan_line;
   if (!tracing || cur_txb < 0) return;
   int32_t *t = rec(V_TXB, cur_txb, TXB_W);
   t[T_TX_TYPE] = tx_type;
   t[T_EOB] = eob;
-  int n = 0;
-  for (int i = 0; i <= scan_line; i++) n += dqcoeff[i] != 0;
-  int32_t *c = vec_push(&vecs[V_COEF], n * 2);
-  t[T_COEF_COUNT] = n;
-  for (int i = 0; i <= scan_line; i++) {
-    if (dqcoeff[i]) {
-      *c++ = i;
-      *c++ = dqcoeff[i];
-    }
-  }
 }
 
 void aom_trace_lf_edge(int plane, int dir, int x, int y, int filter_length,
@@ -1051,6 +1059,6 @@ EMSCRIPTEN_KEEPALIVE int trace_layout(int i) {
                          CDEF_FB_W, CDEF_BLK_W, FRAME_W,      F_GRAIN,
                          F_REFS,  F_DEQUANT, F_SEG_QINDEX,    F_ENDS,
                          B_LOSSLESS, T_HAS_PRED, F_TILE_ROW_START, GRAIN_W,
-                         T_EDGE_OFFSET, V_COUNT };
+                         T_EDGE_OFFSET, V_COUNT, COEF_W, T_TX_SHIFT };
   return i < (int)(sizeof(values) / sizeof(values[0])) ? values[i] : -1;
 }

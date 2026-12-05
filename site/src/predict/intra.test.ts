@@ -6,6 +6,8 @@ import type { TraceResult } from '../decode/trace-protocol.ts';
 import { example, loadModule } from '../test/load.ts';
 import { buildTimeline } from '../timeline.ts';
 import { capturedPrediction, intraPrediction, sourceShares } from './intra.ts';
+import { blockCopy, copyMatches } from './intrabc.ts';
+import { stepMaps } from '../render/overlays.ts';
 
 async function load(name: string): Promise<TraceResult> {
   const mod = await loadModule();
@@ -61,5 +63,22 @@ describe('intra prediction', () => {
       checked++;
     }
     expect(checked).toBe(300);
+  });
+
+  it('finds the source of every intra block copy', async () => {
+    const res = await load('mdn-light.avif');
+    const b = res.traces[0].arrays[V.BLOCK];
+    let copies = 0;
+    for (let i = 0; i < b.length / W.BLOCK; i++) {
+      const c = blockCopy(res, 0, i);
+      if (!c) continue;
+      copies++;
+      expect(copyMatches(res, c)).toBe(true);
+      // The source was decoded before the copy.
+      expect(c.sources.length).toBeGreaterThan(0);
+      const own = stepMaps(res, 0).blockStep[i];
+      for (const s of c.sources) expect(s.step).toBeLessThan(own);
+    }
+    expect(copies).toBeGreaterThan(10);
   });
 });

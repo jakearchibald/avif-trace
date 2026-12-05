@@ -120,24 +120,6 @@ export function symbolByte(res: TraceResult, image: number, sym: number): number
   return itemToFile(item, offset + Math.floor(s[sym * W.SYM + SYM.TELL_END] / 64));
 }
 
-/** A transform block's dequantised coefficients, as a w×h grid (capped at 32×32, as AV1 codes them). */
-export function coefficients(res: TraceResult, image: number, txb: number) {
-  const trace = res.traces[image];
-  const t = trace.arrays[V.TXB];
-  const o = txb * W.TXB;
-  const w = Math.min(32, t[o + T.W]);
-  const h = Math.min(32, t[o + T.H]);
-  const grid = new Int32Array(w * h);
-  const c = trace.arrays[V.COEF];
-  const start = t[o + T.COEF_OFFSET];
-  const n = t[o + T.COEF_COUNT];
-  for (let k = 0; k < n; k++) {
-    const pos = c[(start + k) * 2];
-    if (pos < w * h) grid[pos] = c[(start + k) * 2 + 1];
-  }
-  return { w, h, grid, eob: t[o + T.EOB], txType: t[o + T.TX_TYPE], txSize: t[o + T.TX_SIZE] };
-}
-
 export function formatBits(bits: number): string {
   if (bits < 64) return `${Number.isInteger(bits) ? bits : bits.toFixed(2)} bit${bits === 1 ? '' : 's'}`;
   const bytes = bits / 8;

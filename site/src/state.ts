@@ -56,8 +56,23 @@ export const fitRequest = signal(0);
 
 /** The image position (decoded luma pixels) under the pointer. */
 export const hoverPos = signal<{ x: number; y: number } | null>(null);
-/** A pinned block (clicked), as a block index in a coded image. */
-export const pinned = signal<{ image: number; block: number } | null>(null);
+
+/**
+ * Pixels shown in place of one transform block's reconstruction, at one step:
+ * the residual part-way built up. Position and size are in the plane's pixels.
+ */
+export interface Patch {
+  step: number;
+  image: number;
+  frame: number;
+  plane: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  data: Uint16Array;
+}
+export const patch = signal<Patch | null>(null);
 
 export const timeline = computed(() => result.value?.timeline ?? null);
 export const currentStage = computed(() => {
@@ -81,7 +96,6 @@ export async function openFile(f: LoadedFile) {
   error.value = null;
   ghost.value?.close();
   ghost.value = null;
-  pinned.value = null;
   status.value = 'Starting…';
   createImageBitmap(new Blob([f.bytes as BlobPart], { type: 'image/avif' }), { colorSpaceConversion: 'none' })
     .then((bmp) => {

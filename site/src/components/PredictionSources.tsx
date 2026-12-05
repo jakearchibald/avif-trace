@@ -186,8 +186,13 @@ export function PredictionSources({ res, image, txb }: { res: TraceResult; image
       <h3>Where the prediction comes from</h3>
       <p>
         {describe(p)}
-        {matches === true ? <span class="ok"> · matches the decoder</span> : matches === false ? <span class="warn"> · doesn’t match the decoder</span> : null}
       </p>
+      {matches === false ? (
+        <p class="warn">
+          This doesn’t match the decoder’s own prediction, so the sources and weights below may be wrong. Please report
+          the file.
+        </p>
+      ) : null}
       <canvas
         ref={canvasRef}
         onMouseMove={(e) => setHover(pixelAt(e))}

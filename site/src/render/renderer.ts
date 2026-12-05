@@ -9,7 +9,7 @@
 import { F, STAGE, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import type { Plane } from '../decode/trace.ts';
-import type { OverlayId, PlaneView } from '../state.ts';
+import type { OverlayId, Patch, PlaneView } from '../state.ts';
 import { StepKind } from '../timeline.ts';
 import { canvasSpaceFor, type ColourInfo, colourInfo, gamutMatrix, isHdr, sourceGamut, yuvToRgb } from './colour.ts';
 import { buildOverlay, InstanceList, Kind, rgba } from './overlays.ts';
@@ -26,9 +26,21 @@ export interface ViewState {
   overlays: ReadonlySet<OverlayId>;
   /** Extra highlight rects, in decoded coordinates. */
   highlight?: [number, number, number, number][];
-  /** Filled rects (e.g. prediction sources), in decoded coordinates, with RGBA colours. */
-  marks?: { r: [number, number, number, number]; colour: number }[];
+  /** Extra shapes (e.g. prediction sources), in decoded coordinates, with RGBA colours. Lines go from r[0,1] to r[2,3]. */
+  marks?: Mark[];
+  /** Pixels to show in place of part of the reconstruction (see Patch). */
+  patch?: Patch | null;
 }
+
+export interface Mark {
+  r: [number, number, number, number];
+  colour: number;
+  /** Fill (default), outline or line; widths are in CSS pixels. */
+  kind?: 'fill' | 'outline' | 'line';
+  width?: number;
+}
+
+const MARK_KINDS = { fill: Kind.Fill, outline: Kind.Outline, line: Kind.Line };
 
 const PLANE_VIEWS: Record<PlaneView, number> = { rgb: 0, y: 1, u: 2, v: 3, pred: 4, residual: 5, diff: 6 };
 
@@ -78,13 +90,15 @@ export class Renderer {
   private globalsLayout: GPUBindGroupLayout;
   private frameLayout: GPUBindGroupLayout;
   private overlayLayout: GPUBindGroupLayout;
+  private patchLayout: GPUBindGroupLayout;
+  private patchState: { patch: Patch | null; texture: GPUTexture | null; group: GPUBindGroup } | null = null;
   private background: GPURenderPipeline;
   private frame: GPURenderPipeline;
   private overlay: GPURenderPipeline;
   private sampler: GPUSampler;
   private ghostTexture: GPUTexture;
   private globalsGroup!: GPUBindGroup;
-  private dummy: { u: GPUTexture; order: GPUTexture };
+  private dummy: { u: GPUTexture; u16: GPUTexture; order: GPUTexture };
   private file: FileResources | null = null;
   private highlightBuffer: GPUBuffer | null = null;
   private highlightParams: GPUBuffer;
@@ -120,6 +134,9 @@ export class Renderer {
         { binding: 10, visibility: F, buffer: { type: 'uniform' } },
       ],
     });
+    this.patchLayout = device.createBindGroupLayout({
+      entries: [{ binding: 0, visibility: F, texture: { sampleType: 'uint' } }],
+    });
     this.overlayLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
@@ -137,7 +154,7 @@ export class Renderer {
       fragment: { module: frameModule, entryPoint: 'fs_background', targets: target() },
     });
     this.frame = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [this.globalsLayout, this.frameLayout] }),
+      layout: device.createPipelineLayout({ bindGroupLayouts: [this.globalsLayout, this.frameLayout, this.patchLayout] }),
       vertex: { module: frameModule, entryPoint: 'vs_fullscreen' },
       fragment: { module: frameModule, entryPoint: 'fs_frame', targets: target() },
     });
@@ -154,6 +171,7 @@ export class Renderer {
     this.updateGlobalsGroup();
     this.dummy = {
       u: this.uintTexture(1, 1, 'r8uint', new Uint8Array([0])),
+      u16: this.uintTexture(1, 1, 'r16uint', new Uint16Array([0, 0])),
       order: this.uintTexture(1, 1, 'rg32uint', new Uint32Array([0, 0])),
     };
   }
@@ -366,6 +384,18 @@ export class Renderer {
     return { buffer, count: list.count, group };
   }
 
+  private patchGroup(patch: Patch | null) {
+    if (this.patchState && this.patchState.patch === patch) return this.patchState.group;
+    this.patchState?.texture?.destroy();
+    const texture = patch ? this.uintTexture(patch.w, patch.h, 'r16uint', patch.data) : null;
+    const group = this.device.createBindGroup({
+      layout: this.patchLayout,
+      entries: [{ binding: 0, resource: (texture ?? this.dummy.u16).createView() }],
+    });
+    this.patchState = { patch, texture, group };
+    return group;
+  }
+
   /** Canvas pixel size; call when the element resizes. */
   resize(width: number, height: number) {
     const w = Math.max(1, Math.round(width));
@@ -451,6 +481,8 @@ export class Renderer {
 
     // Frames.
     pass.setPipeline(this.frame);
+    const patch = state.patch && state.patch.step === step ? state.patch : null;
+    pass.setBindGroup(2, this.patchGroup(patch));
     for (const draw of draws) {
       const ft = draw.ft;
       const aSize = this.stagePlanes(draw.image, draw.frame, draw.a).size;
@@ -475,6 +507,10 @@ export class Renderer {
       du[16] = draw.isAlpha ? 1 : 0;
       du[17] = draw.alpha ? 1 : 0;
       df[18] = (1 << alphaDepth) - 1;
+      if (patch && patch.image === draw.image && patch.frame === draw.frame && draw.mode === 0) {
+        du[19] = patch.plane + 1;
+        new Int32Array(dBuf).set([patch.x, patch.y, patch.w, patch.h], 20);
+      }
       this.device.queue.writeBuffer(f.drawBuffers[draw.image], 0, dBuf);
       pass.setBindGroup(1, this.frameGroup(draw));
       pass.draw(3);
@@ -494,7 +530,7 @@ export class Renderer {
     const highlights = state.highlight ?? [];
     if (marks.length || highlights.length) {
       const list = new InstanceList(marks.length + highlights.length * 2);
-      for (const { r, colour } of marks) list.push(r[0], r[1], r[2], r[3], colour, 0, Kind.Fill);
+      for (const m of marks) list.push(m.r[0], m.r[1], m.r[2], m.r[3], m.colour, 0, MARK_KINDS[m.kind ?? 'fill'], m.width ?? 1);
       for (const [x0, y0, x1, y1] of highlights) {
         list.push(x0, y0, x1, y1, rgba(0, 0, 0, 0.6), 0, Kind.Outline, 3);
         list.push(x0, y0, x1, y1, rgba(255, 255, 0, 1), 0, Kind.Outline, 1.5);
