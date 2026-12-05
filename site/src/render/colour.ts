@@ -56,6 +56,27 @@ export function yuvToRgb(info: ColourInfo): { rows: number[][]; range: number[];
   return { rows, range, identity: false, ycgco: false };
 }
 
+/**
+ * One pixel to display RGB (0–1, clamped), from normalised (0–1) Y, U, V as
+ * stored; pass null chroma for monochrome. For small previews done in JS.
+ */
+export function pixelRgb(m: ReturnType<typeof yuvToRgb>, y: number, u: number | null, v: number | null): number[] {
+  const { rows, range, identity, ycgco } = m;
+  let rgb: number[];
+  if (u === null || v === null) {
+    const Y = y * range[0] + range[1];
+    rgb = [Y, Y, Y];
+  } else if (identity) {
+    rgb = [v, y, u];
+  } else {
+    const Y = y * range[0] + range[1];
+    const U = u * range[2] + range[3];
+    const V = v * range[2] + range[3];
+    rgb = ycgco ? [Y - U + V, Y + U, Y - U - V] : rows.map((row) => row[0] * Y + row[1] * U + row[2] * V);
+  }
+  return rgb.map((c) => Math.max(0, Math.min(1, c)));
+}
+
 type Mat3 = number[][];
 
 function mul(a: Mat3, b: Mat3): Mat3 {

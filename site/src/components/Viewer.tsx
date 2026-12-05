@@ -1,9 +1,9 @@
 import { effect } from '@preact/signals';
 import { useEffect, useRef } from 'preact/hooks';
 import { blockAt } from '../inspect.ts';
-import { copyMarksAt, sourceMarks } from '../predict/at-step.ts';
+import { copyMarksAt } from '../predict/at-step.ts';
 import { stepMaps } from '../render/overlays.ts';
-import { Renderer, requestDevice } from '../render/renderer.ts';
+import { type Mark, Renderer, requestDevice } from '../render/renderer.ts';
 import { apply, type FrameDraw, framesAt, geometry, highlightAt, invert } from '../render/scene.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import {
@@ -53,12 +53,12 @@ export function Viewer() {
       const res = result.peek();
       const s = step.peek();
       let highlight: [number, number, number, number][] = [];
-      let marks: ReturnType<typeof sourceMarks> = [];
+      let marks: Mark[] = [];
       if (res) {
         const draws = framesAt(res, Math.min(s, res.timeline.count - 1), planeView.peek());
         highlight = highlightAt(res, s, draws);
         const at = Math.min(s, res.timeline.count - 1);
-        marks = [...sourceMarks(res, at, draws), ...copyMarksAt(res, at, draws)];
+        marks = copyMarksAt(res, at, draws);
       }
       renderer.render({
         step: s,

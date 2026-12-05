@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { FILTER_INTRA_MODES, MODE_ANGLE, Y_MODES } from '../decode/av1.ts';
-import { F, V } from '../decode/trace-layout.ts';
+import { F, T, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import { predictionFor } from '../predict/at-step.ts';
 import { capturedPrediction, type IntraPrediction } from '../predict/intra.ts';
+import { Palette } from './Palette.tsx';
 
 const SIZE = 340;
 const LANE = 26;
@@ -11,7 +12,8 @@ const PAETH_COLOURS = ['rgba(0, 220, 255, 0.45)', 'rgba(255, 220, 0, 0.45)', 'rg
 const PAETH_NAMES = ['left', 'above', 'above-left'];
 
 function describe(p: IntraPrediction): string {
-  if (p.kind === 3) return 'Palette: each pixel is a colour index into a palette coded in the bitstream, so no neighbours are used.';
+  if (p.kind === 3)
+    return 'Palette: the block’s colours are coded in the bitstream, and each pixel is an index into them, so no neighbours are used. It suits areas with few distinct colours, like text and graphics.';
   const base = p.filterMode !== 5 ? `Filter intra (${FILTER_INTRA_MODES[p.filterMode]})` : (Y_MODES[p.mode] ?? `mode ${p.mode}`);
   if (p.kind === 2 && p.filterMode === 5) {
     const delta = (p.angle - MODE_ANGLE[p.mode]) / 3;
@@ -160,7 +162,15 @@ export function PredictionSources({ res, image, txb }: { res: TraceResult; image
   }, [p, geo, pixel, shares, maxValue]);
 
   if (!p) return null;
-  if (p.kind === 3) return <p class="muted">{describe(p)}</p>;
+  if (p.kind === 3) {
+    return (
+      <>
+        <h3>Where the prediction comes from</h3>
+        <p>{describe(p)}</p>
+        <Palette res={res} image={image} block={res.traces[image].arrays[V.TXB][txb * W.TXB + T.BLOCK]} plane={p.plane} />
+      </>
+    );
+  }
 
   const pixelAt = (e: MouseEvent) => {
     if (!geo) return null;

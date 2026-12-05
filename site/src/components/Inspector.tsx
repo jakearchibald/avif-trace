@@ -27,6 +27,7 @@ import { framesAt } from '../render/scene.ts';
 import { hoverPos, planeView, result, step } from '../state.ts';
 import { StepKind, stepBits } from '../timeline.ts';
 import { BlockCopy } from './BlockCopy.tsx';
+import { Palette } from './Palette.tsx';
 import { PredictionSources } from './PredictionSources.tsx';
 import { ResidualBuild } from './ResidualBuild.tsx';
 import { frameAtPoint } from './Viewer.tsx';
@@ -104,6 +105,12 @@ function modeLabel(b: Int32Array, o: number): string {
   return name;
 }
 
+function isIntraCoded(res: TraceResult, image: number, block: number) {
+  const b = res.traces[image].arrays[V.BLOCK];
+  const o = block * W.BLOCK;
+  return !b[o + B.IS_INTER] && !b[o + B.INTRABC];
+}
+
 export function blockRows(res: TraceResult, image: number, block: number): Row[] {
   const trace = res.traces[image];
   const b = trace.arrays[V.BLOCK];
@@ -111,11 +118,14 @@ export function blockRows(res: TraceResult, image: number, block: number): Row[]
   const rows: Row[] = [
     ['Block', `${BLOCK_SIZES[b[o + B.BSIZE]]} at ${b[o + B.MI_COL] * 4}, ${b[o + B.MI_ROW] * 4}`],
     ['Partition', PARTITIONS[b[o + B.PARTITION]] ?? '–'],
-    ['Prediction', modeLabel(b, o)],
+    // A palette replaces the coded mode (which is DC_PRED).
+    ['Prediction', b[o + B.PAL_Y] ? `Palette, ${b[o + B.PAL_Y]} colours` : modeLabel(b, o)],
   ];
   if (!b[o + B.IS_INTER] && !b[o + B.INTRABC] && b[o + B.CHROMA_REF]) {
     let uv = UV_MODES[b[o + B.UV_MODE]] ?? '–';
-    if (b[o + B.UV_MODE] === UV_CFL_PRED) {
+    if (b[o + B.PAL_UV]) {
+      uv = `Palette, ${b[o + B.PAL_UV]} colours`;
+    } else if (b[o + B.UV_MODE] === UV_CFL_PRED) {
       const [au, av] = cflAlphas(b[o + B.CFL_SIGNS], b[o + B.CFL_IDX]);
       uv = `Chroma from luma (α U ${au}, V ${av})`;
     } else if (MODE_ANGLE[b[o + B.UV_MODE]] !== undefined && b[o + B.ANGLE_UV]) {
@@ -123,7 +133,6 @@ export function blockRows(res: TraceResult, image: number, block: number): Row[]
     }
     rows.push(['Chroma prediction', uv]);
   }
-  if (b[o + B.PAL_Y] || b[o + B.PAL_UV]) rows.push(['Palette', `${b[o + B.PAL_Y]} Y colours, ${b[o + B.PAL_UV]} UV colours`]);
   if (b[o + B.IS_INTER] || b[o + B.INTRABC]) {
     const mv = `${b[o + B.MV0_COL] / 8}, ${b[o + B.MV0_ROW] / 8}`;
     rows.push([b[o + B.INTRABC] ? 'Block vector' : 'Motion vector', `${mv} px`]);
@@ -159,13 +168,13 @@ function Symbols({ res, image, from, to }: { res: TraceResult; image: number; fr
   const list = symbols(res, image, from, to);
   const shown = list.slice(0, 400);
   return (
-    <>
-      <h3>Symbols ({list.length})</h3>
+    <details class="symbols">
+      <summary>Symbols ({list.length})</summary>
       <FieldTable
         fields={shown.map((s) => ({ name: s.name, value: String(s.value), bits: s.bits, title: s.source }))}
       />
       {list.length > shown.length ? <p class="muted">…and {list.length - shown.length} more.</p> : null}
-    </>
+    </details>
   );
 }
 
@@ -261,6 +270,10 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
         <>
           <BitsLine res={res} s={s} />
           <Rows rows={blockRows(res, image, ref)} />
+          <Palette res={res} image={image} block={ref} />
+          {isIntraCoded(res, image, ref) ? (
+            <p class="muted">The prediction itself is shown at each transform block’s prediction step, which come next.</p>
+          ) : null}
           <BlockCopy res={res} image={image} block={ref} />
           <Symbols res={res} image={image} from={tl.symStart[s]} to={tl.symEnd[s]} />
         </>

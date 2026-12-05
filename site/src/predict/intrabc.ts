@@ -7,7 +7,7 @@ import { B, F, STAGE, T, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import { blockMap } from '../inspect.ts';
 import { stepMaps } from '../render/overlays.ts';
-import { colourInfo, yuvToRgb } from '../render/colour.ts';
+import { colourInfo, pixelRgb, yuvToRgb } from '../render/colour.ts';
 import { StepKind } from '../timeline.ts';
 
 export interface BlockCopy {
@@ -85,7 +85,7 @@ export function stagePixels(
   const ssX = fr[F.SS_X];
   const ssY = fr[F.SS_Y];
   const info = colourInfo(res);
-  const { rows, range, identity, ycgco } = yuvToRgb(info);
+  const m = yuvToRgb(info);
   const max = (1 << info.bitDepth) - 1;
   const out = new ImageData(w, h);
   const at = (p: number, px: number, py: number) => {
@@ -95,27 +95,17 @@ export function stagePixels(
     const cy = Math.max(0, Math.min(pl.height - 1, p ? py >> ssY : py));
     return pl.data[cy * pl.width + cx];
   };
+  const mono = planes.length < 3;
   for (let r = 0; r < h; r++) {
     for (let c = 0; c < w; c++) {
-      const yv = at(0, x + c, y + r) / max;
-      let rgb: number[];
-      if (planes.length < 3) {
-        rgb = [yv, yv, yv].map((v) => v * range[0] + range[1]);
-      } else {
-        const u = at(1, x + c, y + r) / max;
-        const v = at(2, x + c, y + r) / max;
-        if (identity) rgb = [v, yv, u];
-        else {
-          const Y = yv * range[0] + range[1];
-          const U = u * range[2] + range[3];
-          const Vv = v * range[2] + range[3];
-          rgb = ycgco
-            ? [Y - U + Vv, Y + U, Y - U - Vv]
-            : rows.map((row) => row[0] * Y + row[1] * U + row[2] * Vv);
-        }
-      }
+      const rgb = pixelRgb(
+        m,
+        at(0, x + c, y + r) / max,
+        mono ? null : at(1, x + c, y + r) / max,
+        mono ? null : at(2, x + c, y + r) / max,
+      );
       const i = (r * w + c) * 4;
-      for (let k = 0; k < 3; k++) out.data[i + k] = Math.round(Math.max(0, Math.min(1, rgb[k])) * 255);
+      for (let k = 0; k < 3; k++) out.data[i + k] = Math.round(rgb[k] * 255);
       out.data[i + 3] = 255;
     }
   }
