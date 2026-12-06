@@ -4,6 +4,7 @@ import { F, T, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import { predictionFor } from '../predict/at-step.ts';
 import { capturedPrediction, type IntraPrediction } from '../predict/intra.ts';
+import { FilterIntra } from './FilterIntra.tsx';
 import { Palette } from './Palette.tsx';
 
 const SIZE = 340;
@@ -229,6 +230,7 @@ export function PredictionSources({ res, image, txb }: { res: TraceResult; image
           ))}
         </ul>
       ) : null}
+      {p.filterMode !== 5 ? <FilterIntra p={p} pixel={pixel} /> : null}
       {pixel !== null ? (
         <table class="fields">
           <thead>

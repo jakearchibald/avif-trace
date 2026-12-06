@@ -861,3 +861,67 @@ details.symbols summary {
   font-weight: 700;
   font-family: system-ui, sans-serif;
 }
+
+.filter-intra svg {
+  display: block;
+  margin: 6px 0;
+}
+
+.filter-intra .edge {
+  fill: rgba(0, 220, 255, 0.18);
+}
+
+.filter-intra .patch {
+  fill: #121419;
+  stroke: #4a5060;
+  stroke-width: 1;
+}
+
+.filter-intra .patch.done {
+  fill: #3a4252;
+}
+
+.filter-intra .patch.on {
+  fill: #2c4a78;
+  stroke: #fff;
+  stroke-width: 1.5;
+}
+
+.filter-intra .input rect {
+  stroke-width: 1;
+}
+
+.filter-intra .input.outside rect,
+.filter-intra .swatch i.outside {
+  fill: rgb(0, 220, 255);
+  background: rgb(0, 220, 255);
+}
+
+.filter-intra .input.inside rect,
+.filter-intra .swatch i.inside {
+  fill: rgb(255, 140, 0);
+  background: rgb(255, 140, 0);
+}
+
+.filter-intra .input text {
+  font-size: 9px;
+  fill: #000;
+}
+
+table.filter-taps th,
+table.filter-taps td {
+  text-align: right;
+}
+
+table.filter-taps th:first-child,
+table.filter-taps td:first-child {
+  text-align: left;
+}
+
+.filter-taps tr.on td {
+  background: #2c4a78;
+}
+
+.filter-intra .swatch i.done {
+  background: #3a4252;
+}
