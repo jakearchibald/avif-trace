@@ -1,5 +1,5 @@
 import { useComputed } from '@preact/signals';
-import { MODE_LEGEND } from '../render/overlays.ts';
+import { heat, heatScale, MODE_LEGEND } from '../render/overlays.ts';
 import {
   file,
   fitRequest,
@@ -10,6 +10,8 @@ import {
   overlays,
   type PlaneView,
   planeView,
+  result,
+  step,
   toggleOverlay,
   zoom,
 } from '../state.ts';
@@ -169,17 +171,64 @@ function css(c: number) {
   return `rgba(${c & 255}, ${(c >> 8) & 255}, ${(c >> 16) & 255}, ${((c >>> 24) / 255).toFixed(2)})`;
 }
 
+const RAMP = `linear-gradient(to right, ${Array.from({ length: 9 }, (_, i) => css(heat(i / 8, 1))).join(', ')})`;
+
+/** The frame the current step belongs to, or the first one before decoding starts. */
+function currentFrame() {
+  const res = result.value;
+  if (!res) return null;
+  const tl = res.timeline;
+  const s = Math.min(step.value, tl.count - 1);
+  const image = tl.image[s] !== 255 ? tl.image[s] : 0;
+  const frames = tl.sections[image]?.frames ?? [];
+  return { res, ft: frames[tl.image[s] !== 255 ? tl.frame[s] : 0] ?? frames.find(Boolean) };
+}
+
+const format = (n: number) => (n >= 10 ? n.toFixed(0) : n >= 1 ? n.toFixed(1) : n.toFixed(2));
+
 export function Legend() {
-  const show = useComputed(() => overlays.value.has('modes'));
-  if (!show.value) return null;
+  const keys = useComputed(() => {
+    const on = overlays.value;
+    const cur = currentFrame();
+    const heats: { label: string; lo: string; mid: string; hi: string }[] = [];
+    if (cur?.ft) {
+      if (on.has('bits')) {
+        // The ramp is square-root, so its middle is a quarter of the top.
+        const { hi } = heatScale(cur.res, cur.ft, 'bits');
+        heats.push({ label: 'Bits per pixel (block’s modes and coefficients)', lo: '0', mid: format(hi / 4), hi: `${format(hi)}+` });
+      }
+      if (on.has('qindex')) {
+        const { lo, hi } = heatScale(cur.res, cur.ft, 'qindex');
+        heats.push({ label: 'qindex (higher is coarser)', lo: String(lo), mid: String(Math.round((lo + hi) / 2)), hi: String(hi) });
+      }
+    }
+    return { modes: on.has('modes'), heats };
+  });
+  const { modes, heats } = keys.value;
+  if (!modes && !heats.length) return null;
   return (
-    <ul class="legend">
-      {MODE_LEGEND.map(([label, c]) => (
-        <li key={label}>
-          <i style={{ background: css(c) }} />
-          {label}
-        </li>
+    <div class="legend">
+      {modes ? (
+        <ul>
+          {MODE_LEGEND.map(([label, c]) => (
+            <li key={label}>
+              <i style={{ background: css(c) }} />
+              {label}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {heats.map((h) => (
+        <div key={h.label} class="heat-key">
+          <div>{h.label}</div>
+          <div class="ramp" style={{ background: RAMP }} />
+          <div class="ends">
+            <span>{h.lo}</span>
+            <span>{h.mid}</span>
+            <span>{h.hi}</span>
+          </div>
+        </div>
       ))}
-    </ul>
+    </div>
   );
 }

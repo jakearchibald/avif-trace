@@ -114,6 +114,62 @@ export function stepMaps(res: TraceResult, image: number): StepMaps {
   return list[image];
 }
 
+export interface HeatScale {
+  /** The values at each end of the ramp. Bits are per pixel, on a square-root ramp; qindex is linear. */
+  lo: number;
+  hi: number;
+  /** Bits: each block's bits per pixel, indexed from the frame's first block. */
+  density: Float64Array;
+}
+
+const heatCache = new WeakMap<FrameTimeline, Map<string, HeatScale>>();
+
+/** The range a heatmap overlay's colours cover, shared by the overlay and its key. */
+export function heatScale(res: TraceResult, ft: FrameTimeline, id: 'bits' | 'qindex'): HeatScale {
+  let byId = heatCache.get(ft);
+  if (!byId) heatCache.set(ft, (byId = new Map()));
+  const cached = byId.get(id);
+  if (cached) return cached;
+  const tl = res.timeline;
+  const trace = res.traces[ft.image];
+  const blocks = trace.arrays[V.BLOCK];
+  const fr = trace.arrays[V.FRAME].subarray(ft.frame * W.FRAME, (ft.frame + 1) * W.FRAME);
+  const bStart = fr[V.BLOCK] / W.BLOCK;
+  const bEnd = fr[F.ENDS + V.BLOCK] / W.BLOCK;
+  const density = new Float64Array(Math.max(0, bEnd - bStart));
+  let result: HeatScale;
+  if (id === 'qindex') {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (let i = bStart; i < bEnd; i++) {
+      const q = blocks[i * W.BLOCK + B.QINDEX];
+      lo = Math.min(lo, q);
+      hi = Math.max(hi, q);
+    }
+    result = { lo, hi, density };
+  } else {
+    const { blockStep } = stepMaps(res, ft.image);
+    const used: number[] = [];
+    for (let i = bStart; i < bEnd; i++) {
+      const s = blockStep[i];
+      if (s < 0) continue;
+      // A block's bits run from its step to the next block's: its modes and all its coefficients.
+      const next = i + 1 < bEnd ? blockStep[i + 1] : ft.tileStepEnd;
+      const o = i * W.BLOCK;
+      const bs = blocks[o + B.BSIZE];
+      const w = Math.min(BLOCK_W[bs], ft.codedWidth - blocks[o + B.MI_COL] * 4);
+      const h = Math.min(BLOCK_H[bs], ft.height - blocks[o + B.MI_ROW] * 4);
+      density[i - bStart] = (tl.bitsBefore[next] - tl.bitsBefore[s]) / Math.max(1, w * h);
+      used.push(density[i - bStart]);
+    }
+    used.sort((a, b) => a - b);
+    // The top 2% saturate, so a few very expensive blocks don't wash out the rest.
+    result = { lo: 0, hi: used[Math.floor(used.length * 0.98)] || 1, density };
+  }
+  byId.set(id, result);
+  return result;
+}
+
 interface Placement {
   offset: [number, number];
   scale: [number, number];
@@ -193,33 +249,16 @@ export function buildOverlay(
       }
       break;
     case 'bits': {
-      const densities: number[] = [];
-      const items: [number, number, number, number, number, number][] = [];
+      const { hi, density } = heatScale(res, ft, 'bits');
       for (let i = bStart; i < bEnd; i++) {
-        const s = blockStep[i];
-        if (s < 0) continue;
-        const next = i + 1 < bEnd ? blockStep[i + 1] : ft.tileStepEnd;
-        const bits = tl.bitsBefore[next] - tl.bitsBefore[s];
+        if (blockStep[i] < 0) continue;
         const [x0, y0, x1, y1] = blockRect(i);
-        const density = bits / Math.max(1, (x1 - x0) * (y1 - y0));
-        densities.push(density);
-        items.push([x0, y0, x1, y1, density, s]);
-      }
-      densities.sort((a, b) => a - b);
-      const hi = densities[Math.floor(densities.length * 0.98)] || 1;
-      for (const [x0, y0, x1, y1, density, s] of items) {
-        out.push(X(x0), Y(y0), X(x1), Y(y1), heat(Math.sqrt(density / hi), 0.65), s, Kind.Fill);
+        out.push(X(x0), Y(y0), X(x1), Y(y1), heat(Math.sqrt(density[i - bStart] / hi), 0.65), blockStep[i], Kind.Fill);
       }
       break;
     }
     case 'qindex': {
-      let lo = Infinity;
-      let hi = -Infinity;
-      for (let i = bStart; i < bEnd; i++) {
-        const q = blocks[i * W.BLOCK + B.QINDEX];
-        lo = Math.min(lo, q);
-        hi = Math.max(hi, q);
-      }
+      const { lo, hi } = heatScale(res, ft, 'qindex');
       for (let i = bStart; i < bEnd; i++) {
         const q = blocks[i * W.BLOCK + B.QINDEX];
         const [x0, y0, x1, y1] = blockRect(i);

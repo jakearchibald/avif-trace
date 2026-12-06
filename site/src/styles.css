@@ -189,6 +189,35 @@ main {
   border-radius: 6px;
 }
 
+.legend ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.heat-key {
+  width: 220px;
+  font-size: 12px;
+}
+
+.legend ul + .heat-key,
+.heat-key + .heat-key {
+  margin-top: 8px;
+}
+
+.heat-key .ramp {
+  height: 10px;
+  margin: 4px 0 2px;
+  border-radius: 2px;
+}
+
+.heat-key .ends {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
 .legend i,
 .bit-legend i {
   display: inline-block;
