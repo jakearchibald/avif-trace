@@ -51,16 +51,31 @@ export function FileControls() {
   );
 }
 
-const VIEWS: [PlaneView, string, string][] = [
+type ViewButtonInfo = [PlaneView, string, string];
+
+/** Each entry is a button, or a joined set of buttons that can be on together. */
+const VIEWS: (ViewButtonInfo | ViewButtonInfo[])[] = [
   ['rgb', 'Image', 'The image, as decoded so far'],
-  ['y', 'Y', 'Luma only'],
-  ['u', 'U', 'Blue-difference chroma only'],
-  ['v', 'V', 'Red-difference chroma only'],
-  ['pred', 'Prediction', 'Only the prediction (of blocks that don’t use a palette), without the residual'],
-  ['palette', 'Palette', 'Only the palette colours of blocks that use one, without the residual'],
+  [
+    ['y', 'Y', 'Luma (brightness)'],
+    ['u', 'U', 'Blue-difference chroma'],
+    ['v', 'V', 'Red-difference chroma'],
+  ],
+  [
+    ['pred', 'Prediction', 'The prediction of blocks that don’t use a palette, without the residual'],
+    ['palette', 'Palette', 'The palette colours of blocks that use one, without the residual'],
+  ],
   ['residual', 'Residual', 'Reconstruction minus prediction (grey is zero)'],
   ['diff', 'Filter change', 'What the current filter changed'],
 ];
+
+/** The parts of each joined set, in the order they're named in a PlaneView. */
+const JOINED = VIEWS.filter((v): v is ViewButtonInfo[] => Array.isArray(v[0])).map((set) => set.map(([id]) => id));
+
+function partsOf(view: PlaneView) {
+  const parts = view.split('-') as PlaneView[];
+  return JOINED.find((set) => parts.every((p) => set.includes(p))) ? parts : [view];
+}
 
 const OVERLAYS: [OverlayId, string][] = [
   ['blocks', 'Blocks'],
@@ -81,10 +96,18 @@ export function ViewControls() {
   const ghostValue = useComputed(() => String(ghostOpacity.value));
   return (
     <div class="view-controls">
-      <div class="group" role="radiogroup" aria-label="Plane view">
-        {VIEWS.map(([id, label, title]) => (
-          <ViewButton key={id} id={id} label={label} title={title} />
-        ))}
+      <div class="group" aria-label="View">
+        {VIEWS.map((v) =>
+          Array.isArray(v[0]) ? (
+            <span key={v[0][0]} class="joined">
+              {(v as ViewButtonInfo[]).map(([id, label, title]) => (
+                <ViewButton key={id} id={id} label={label} title={title} />
+              ))}
+            </span>
+          ) : (
+            <ViewButton key={v[0]} id={v[0] as PlaneView} label={v[1] as string} title={v[2] as string} />
+          ),
+        )}
       </div>
       <div class="group overlays" aria-label="Overlays">
         {OVERLAYS.map(([id, label]) => (
@@ -111,29 +134,23 @@ export function ViewControls() {
   );
 }
 
-// Prediction and palette can be shown together: while one is on, the other toggles.
-const PRED_PARTS: Partial<Record<PlaneView, ('pred' | 'palette')[]>> = {
-  pred: ['pred'],
-  palette: ['palette'],
-  'pred-palette': ['pred', 'palette'],
-};
-
+// Within a joined set, a click toggles that part while another part is on.
 function clickView(id: PlaneView) {
-  const current = PRED_PARTS[planeView.value];
-  if (!current || (id !== 'pred' && id !== 'palette')) {
+  const set = JOINED.find((s) => s.includes(id));
+  const current = partsOf(planeView.value);
+  if (!set || !current.every((p) => set.includes(p))) {
     planeView.value = id;
     return;
   }
-  const parts = current.includes(id) ? current.filter((p) => p !== id) : [...current, id];
+  const parts = set.filter((p) => (p === id ? !current.includes(p) : current.includes(p)));
   // Turning off the only one does nothing.
-  if (!parts.length) return;
-  planeView.value = parts.length === 2 ? 'pred-palette' : parts[0];
+  if (parts.length) planeView.value = parts.join('-') as PlaneView;
 }
 
 function ViewButton({ id, label, title }: { id: PlaneView; label: string; title: string }) {
-  const pressed = useComputed(() => planeView.value === id || !!PRED_PARTS[planeView.value]?.includes(id as 'pred'));
+  const pressed = useComputed(() => partsOf(planeView.value).includes(id));
   return (
-    <button type="button" role="radio" aria-checked={pressed} title={title} onClick={() => clickView(id)}>
+    <button type="button" aria-pressed={pressed} title={title} onClick={() => clickView(id)}>
       {label}
     </button>
   );

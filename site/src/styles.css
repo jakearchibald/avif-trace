@@ -103,6 +103,33 @@ h1 {
   gap: 2px;
 }
 
+/* Buttons that can be on together, drawn as one segmented control. */
+.view-controls .joined {
+  display: flex;
+}
+
+.view-controls .joined button {
+  border-radius: 0;
+}
+
+.view-controls .joined button + button {
+  margin-left: -1px;
+}
+
+.view-controls .joined button:first-child {
+  border-radius: 4px 0 0 4px;
+}
+
+.view-controls .joined button:last-child {
+  border-radius: 0 4px 4px 0;
+}
+
+/* Keep the highlighted borders on top of their neighbours'. */
+.view-controls .joined button:hover,
+.view-controls .joined button[aria-pressed='true'] {
+  position: relative;
+}
+
 .view-controls label {
   display: flex;
   align-items: center;

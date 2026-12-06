@@ -41,7 +41,14 @@ export interface Mark {
 
 const MARK_KINDS = { fill: Kind.Fill, outline: Kind.Outline, line: Kind.Line };
 
-const PLANE_VIEWS: Record<PlaneView, number> = { rgb: 0, y: 1, u: 2, v: 3, pred: 4, residual: 5, diff: 6, palette: 7, 'pred-palette': 8 };
+const VIEW_CODES: Record<string, number> = { rgb: 0, pred: 4, residual: 5, diff: 6, palette: 7, 'pred-palette': 8 };
+const PLANE_BITS: Record<string, number> = { y: 1, u: 2, v: 4 };
+
+/** The shader's view code, and for the planes view (1), which planes are shown. */
+function viewCode(view: PlaneView): [number, number] {
+  if (view in VIEW_CODES) return [VIEW_CODES[view], 0];
+  return [1, view.split('-').reduce((m, p) => m | PLANE_BITS[p], 0)];
+}
 
 const GLOBALS_BYTES = 272;
 const DRAW_BYTES = 96;
@@ -452,7 +459,7 @@ export class Renderer {
     const gu = new Uint32Array(gBuf);
     gf.set([this.canvas.width, this.canvas.height, state.zoom * dpr, state.ghostOpacity], 0);
     gf.set([state.pan.x * dpr, state.pan.y * dpr], 4);
-    gu[7] = PLANE_VIEWS[state.view];
+    [gu[7], gu[6]] = viewCode(state.view);
     const setAffine = (at: number, m: Affine) => {
       gf.set([m[0], m[1], m[2], 0], at);
       gf.set([m[3], m[4], m[5], 0], at + 4);

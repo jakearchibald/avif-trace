@@ -22,10 +22,24 @@ export const playing = signal(false);
 export const speed = signal(600);
 
 /**
+ * Y, U and V views show any combination of planes, with the others neutral.
  * 'pred' shows the prediction of blocks that don't use a palette, 'palette'
  * the colours of blocks that do, and 'pred-palette' both.
  */
-export type PlaneView = 'rgb' | 'y' | 'u' | 'v' | 'pred' | 'palette' | 'pred-palette' | 'residual' | 'diff';
+export type PlaneView =
+  | 'rgb'
+  | 'y'
+  | 'u'
+  | 'v'
+  | 'y-u'
+  | 'y-v'
+  | 'u-v'
+  | 'y-u-v'
+  | 'pred'
+  | 'palette'
+  | 'pred-palette'
+  | 'residual'
+  | 'diff';
 export const planeView = signal<PlaneView>('rgb');
 export const ghostOpacity = signal(0.25);
 

@@ -12,8 +12,8 @@ struct Globals {
   viewScale: f32,
   ghostOpacity: f32,
   viewOffset: vec2f,
-  pad0: f32,
-  planeView: u32, // 0 rgb, 1 y, 2 u, 3 v, 4 pred, 5 residual, 6 diff, 7 palette, 8 pred + palette
+  planeMask: u32, // for the planes view: 1 Y, 2 U, 4 V
+  planeView: u32, // 0 rgb, 1 planes, 4 pred, 5 residual, 6 diff, 7 palette, 8 pred + palette
   dispToDec0: vec4f,
   dispToDec1: vec4f,
   decToDisp0: vec4f,
@@ -332,7 +332,7 @@ fn fs_frame(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     }
     return vec4f(vec3f(abs(shown) * AMPLIFY), 1);
   }
-  let y = predValue(ys, view, 0.5);
+  var y = predValue(ys, view, 0.5);
   if (d.isAlpha != 0u) {
     // Alpha is shown as coded: it doesn't go through the colour's range or matrix.
     return vec4f(vec3f(y), 1);
@@ -350,11 +350,20 @@ fn fs_frame(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   if (us.which == 0u) { u = neutral; }
   if (vs.which == 0u) { v = neutral; }
   if (view == 1u) {
-    return vec4f(vec3f(clamp(y * g.yuvRange.x + g.yuvRange.y, 0, 1)), 1);
-  }
-  if (view == 2u || view == 3u) {
-    let c = select(v, u, view == 2u) * g.yuvRange.z + g.yuvRange.w;
-    return vec4f(vec3f(clamp(0.5 + c, 0, 1)), 1);
+    let m = g.planeMask;
+    // A single plane is shown as coded, in grey.
+    if (m == 1u) {
+      return vec4f(vec3f(clamp(y * g.yuvRange.x + g.yuvRange.y, 0, 1)), 1);
+    }
+    if (m == 2u || m == 4u) {
+      let c = select(v, u, m == 2u) * g.yuvRange.z + g.yuvRange.w;
+      return vec4f(vec3f(clamp(0.5 + c, 0, 1)), 1);
+    }
+    // A combination is shown in colour, with the other planes neutral (mid
+    // grey luma, zero chroma).
+    if ((m & 1u) == 0u) { y = (0.5 - g.yuvRange.y) / g.yuvRange.x; }
+    if ((m & 2u) == 0u) { u = neutral; }
+    if ((m & 4u) == 0u) { v = neutral; }
   }
   var rgb = toDisplayRgb(vec3f(y, u, v));
   if ((g.flags & 2u) != 0u && d.hasAlpha != 0u) {
