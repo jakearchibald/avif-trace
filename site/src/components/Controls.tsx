@@ -1,6 +1,6 @@
 import { useComputed } from '@preact/signals';
 import { unavailable } from '../available.ts';
-import { heat, heatScale, MODE_LEGEND } from '../render/overlays.ts';
+import { heat, heatScale, MODE_LEGEND, RESIDUAL_LEGEND } from '../render/overlays.ts';
 import {
   file,
   fitRequest,
@@ -83,7 +83,8 @@ function partsOf(view: PlaneView) {
 const OVERLAYS: [OverlayId, string][] = [
   ['blocks', 'Blocks'],
   ['tx', 'Transforms'],
-  ['modes', 'Modes'],
+  ['modes', 'Prediction mode'],
+  ['txtype', 'Residual mode'],
   ['bits', 'Bits'],
   ['qindex', 'qindex'],
   ['skip', 'Skip'],
@@ -192,6 +193,19 @@ function currentFrame() {
 
 const format = (n: number) => (n >= 10 ? n.toFixed(0) : n >= 1 ? n.toFixed(1) : n.toFixed(2));
 
+function Swatches({ entries }: { entries: [string, number][] }) {
+  return (
+    <ul>
+      {entries.map(([label, c]) => (
+        <li key={label}>
+          <i style={{ background: css(c) }} />
+          {label}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function Legend() {
   const keys = useComputed(() => {
     const on = overlays.value;
@@ -208,22 +222,14 @@ export function Legend() {
         heats.push({ label: 'qindex (higher is coarser)', lo: String(lo), mid: String(Math.round((lo + hi) / 2)), hi: String(hi) });
       }
     }
-    return { modes: on.has('modes'), heats };
+    return { modes: on.has('modes'), residual: on.has('txtype'), heats };
   });
-  const { modes, heats } = keys.value;
-  if (!modes && !heats.length) return null;
+  const { modes, residual, heats } = keys.value;
+  if (!modes && !residual && !heats.length) return null;
   return (
     <div class="legend">
-      {modes ? (
-        <ul>
-          {MODE_LEGEND.map(([label, c]) => (
-            <li key={label}>
-              <i style={{ background: css(c) }} />
-              {label}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {modes ? <Swatches entries={MODE_LEGEND} /> : null}
+      {residual ? <Swatches entries={RESIDUAL_LEGEND} /> : null}
       {heats.map((h) => (
         <div key={h.label} class="heat-key">
           <div>{h.label}</div>

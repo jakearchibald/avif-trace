@@ -48,6 +48,7 @@ export type OverlayId =
   | 'blocks'
   | 'tx'
   | 'modes'
+  | 'txtype'
   | 'bits'
   | 'qindex'
   | 'skip'

@@ -74,6 +74,16 @@ export function modeColour(yMode: number, flags: { palette: boolean; intrabc: bo
   return rgba(255, 255, 255, 0.3);
 }
 
+const CFL_COLOUR = rgba(255, 60, 60, 0.95);
+
+/** A chroma mode in the luma modes' colours (the modes are numbered alike), plus chroma from luma. */
+function chromaColour(uvMode: number, palette: boolean): number {
+  if (uvMode === UV_CFL_PRED) return CFL_COLOUR;
+  const c = modeColour(uvMode, { palette, intrabc: false, inter: false, filterIntra: false });
+  // Opaque, so the square stands out from the block's fill.
+  return opaque(c);
+}
+
 export const MODE_LEGEND: [string, number][] = [
   ['DC', modeColour(0, { palette: false, intrabc: false, inter: false, filterIntra: false })],
   ['Directional', rgba(100, 120, 255, 0.8)],
@@ -83,7 +93,37 @@ export const MODE_LEGEND: [string, number][] = [
   ['Palette', rgba(255, 200, 0, 0.8)],
   ['Intra block copy', rgba(255, 64, 160, 0.8)],
   ['Inter', rgba(80, 200, 255, 0.8)],
+  ['Chroma from luma', CFL_COLOUR],
 ];
+
+/**
+ * Residual mode: how each transform block's residual is coded. The 16
+ * transform types group into a DCT both ways, an ADST (or flipped ADST) in
+ * one or both directions, one direction only (the other is left as is), and
+ * no transform at all.
+ */
+const RESIDUAL_KINDS = [
+  { label: 'No residual', colour: rgba(255, 255, 255, 0.5) },
+  { label: 'DCT', colour: rgba(80, 120, 255, 0.5) },
+  { label: 'DCT and ADST', colour: rgba(80, 220, 120, 0.5) },
+  { label: 'ADST', colour: rgba(255, 200, 0, 0.55) },
+  { label: 'One direction only', colour: rgba(255, 120, 40, 0.55) },
+  { label: 'Identity (no transform)', colour: rgba(255, 64, 160, 0.55) },
+];
+
+function residualKind(txType: number, eob: number): number {
+  if (eob <= 0) return 0;
+  if (txType === 0) return 1;
+  if (txType === 9) return 5;
+  if (txType >= 10) return 4;
+  // ADST_DCT, DCT_ADST, FLIPADST_DCT and DCT_FLIPADST mix the two.
+  return txType === 1 || txType === 2 || txType === 4 || txType === 5 ? 2 : 3;
+}
+
+/** Opaque, for the corner squares. */
+const opaque = (c: number) => ((c & 0xffffff) | (242 << 24)) >>> 0;
+
+export const RESIDUAL_LEGEND: [string, number][] = RESIDUAL_KINDS.map((k) => [k.label, opaque(k.colour)]);
 
 /** For each block and tx block in a coded image, the step at which it's shown. */
 export interface StepMaps {
@@ -223,6 +263,35 @@ export function buildOverlay(
       }
       break;
     }
+    case 'txtype': {
+      // Luma transform blocks are filled; chroma gets a corner square (from U, or V if U has no residual).
+      const tStart = fr[V.TXB] / W.TXB;
+      const tEnd = fr[F.ENDS + V.TXB] / W.TXB;
+      for (let i = tStart; i < tEnd; i++) {
+        const o = i * W.TXB;
+        if (txbs[o + T.PLANE] !== 0) continue;
+        const x = txbs[o + T.X];
+        const y = txbs[o + T.Y];
+        const kind = residualKind(txbs[o + T.TX_TYPE], txbs[o + T.EOB]);
+        out.push(X(x), Y(y), X(x + txbs[o + T.W]), Y(y + txbs[o + T.H]), RESIDUAL_KINDS[kind].colour, txbStep[i], Kind.Fill);
+      }
+      for (let i = tStart; i < tEnd; i++) {
+        const o = i * W.TXB;
+        if (txbs[o + T.PLANE] !== 1) continue;
+        // V's tx block for the same area follows U's.
+        const v = i + 1 < tEnd && txbs[(i + 1) * W.TXB + T.PLANE] === 2 ? (i + 1) * W.TXB : -1;
+        const useV = txbs[o + T.EOB] <= 0 && v >= 0 && txbs[v + T.EOB] > 0;
+        const src = useV ? v : o;
+        const kind = residualKind(txbs[src + T.TX_TYPE], txbs[src + T.EOB]);
+        // Chroma positions are in chroma pixels.
+        const lx = txbs[o + T.X] << ft.ssX;
+        const ly = txbs[o + T.Y] << ft.ssY;
+        const size = Math.min(6, (txbs[o + T.W] << ft.ssX) / 4, (txbs[o + T.H] << ft.ssY) / 4);
+        if (size < 2) continue;
+        out.push(X(lx + 1), Y(ly + 1), X(lx + 1 + size), Y(ly + 1 + size), opaque(RESIDUAL_KINDS[kind].colour), txbStep[useV ? i + 1 : i], Kind.Fill);
+      }
+      break;
+    }
     case 'modes':
       for (let i = bStart; i < bEnd; i++) {
         const o = i * W.BLOCK;
@@ -243,8 +312,13 @@ export function buildOverlay(
           // Prediction comes from the direction the angle points to (above/left).
           out.push(X(cx - Math.cos(angle) * r), Y(cy + Math.sin(angle) * r), X(cx + Math.cos(angle) * r), Y(cy - Math.sin(angle) * r), rgba(255, 255, 255, 0.8), blockStep[i], Kind.Line, 1.5);
         }
-        if (blocks[o + B.UV_MODE] === UV_CFL_PRED && x1 - x0 >= 8) {
-          out.push(X(x0 + 1), Y(y0 + 1), X(x0 + 3), Y(y0 + 3), rgba(255, 60, 60, 0.9), blockStep[i], Kind.Fill);
+        // A corner square for the chroma mode.
+        const size = Math.min(6, (x1 - x0) / 4, (y1 - y0) / 4);
+        if (size < 2) continue;
+        const intra = !blocks[o + B.IS_INTER] && !blocks[o + B.INTRABC];
+        if (intra && ft.planes > 1 && blocks[o + B.CHROMA_REF]) {
+          const cx = x0 + 1;
+          out.push(X(cx), Y(y0 + 1), X(cx + size), Y(y0 + 1 + size), chromaColour(blocks[o + B.UV_MODE], blocks[o + B.PAL_UV] > 0), blockStep[i], Kind.Fill);
         }
       }
       break;
