@@ -59,7 +59,7 @@ export const STAGE_EXPLANATIONS: Record<StageKind, Explanation> = {
     title: 'Deblocking: horizontal edges',
     paragraphs: [
       'The same filter again, on horizontal edges, using the vertically-filtered image as input.',
-      'Try the difference view to see what the filter changed: the changes are small, and mostly along block edges.',
+      'Try the Filter change view to see what deblocking changed: the changes are small, and mostly along block edges.',
     ],
     links: [['Loop filter process', `${AV1}#loop-filter-process`]],
   },

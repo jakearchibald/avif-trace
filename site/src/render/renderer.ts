@@ -138,6 +138,7 @@ export class Renderer {
       entries: [
         ...Array.from({ length: 10 }, (_, i) => ({ binding: i, visibility: F, texture: { sampleType: 'uint' as const } })),
         { binding: 10, visibility: F, buffer: { type: 'uniform' } },
+        { binding: 11, visibility: F, texture: { sampleType: 'uint' as const } },
       ],
     });
     this.patchLayout = device.createBindGroupLayout({
@@ -356,6 +357,7 @@ export class Renderer {
     const b = this.stagePlanes(draw.image, draw.frame, draw.b).planes;
     const orders = draw.mode === 0 ? this.orderMaps(draw.image, draw.frame) : [];
     const alpha = draw.alpha ? this.stagePlanes(draw.alpha.image, draw.alpha.frame, draw.alpha.stage).planes[0] : undefined;
+    const recon = this.stagePlanes(draw.image, draw.frame, STAGE.RECON).planes[0];
     const tex = (t: GPUTexture | undefined, fallback: GPUTexture) => (t ?? fallback).createView();
     g = this.device.createBindGroup({
       layout: this.frameLayout,
@@ -365,6 +367,7 @@ export class Renderer {
         ...[0, 1, 2].map((p) => ({ binding: 6 + p, resource: tex(orders[p] ?? orders[0], this.dummy.order) })),
         { binding: 9, resource: tex(alpha, this.dummy.u) },
         { binding: 10, resource: { buffer: f.drawBuffers[draw.image] } },
+        { binding: 11, resource: tex(recon, this.dummy.u) },
       ],
     });
     f.bindGroups.set(key, g);

@@ -196,6 +196,8 @@ struct Draw {
 @group(1) @binding(8) var order2: texture_2d<u32>;
 @group(1) @binding(9) var alphaTex: texture_2d<u32>;
 @group(1) @binding(10) var<uniform> d: Draw;
+// The unfiltered reconstruction's luma, which the filter change view compares against.
+@group(1) @binding(11) var reconY: texture_2d<u32>;
 @group(2) @binding(0) var patchTex: texture_2d<u32>;
 
 fn texel(texSet: u32, p: u32, c: vec2i) -> u32 {
@@ -303,9 +305,6 @@ fn predValue(s: PlaneState, view: u32, excluded: f32) -> f32 {
   return select(excluded, s.a, shown);
 }
 
-// Residuals and filter changes are small, so they're amplified to be visible.
-const AMPLIFY = 4.0;
-
 @fragment
 fn fs_frame(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let disp = deviceToDisplay(frag.xy);
@@ -323,14 +322,22 @@ fn fs_frame(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     discard;
   }
   let view = g.planeView;
-  if (view == 5u || view == 6u) {
-    // Residual (decode) or difference (filters): B − A, on luma.
-    let diff = ys.b - ys.a;
-    let shown = select(0.0, diff, ys.which == 2u);
-    if (view == 5u) {
-      return vec4f(vec3f(0.5 + shown * AMPLIFY), 1);
+  if (view == 5u) {
+    // Residual: reconstruction − prediction, on luma, around mid grey.
+    let shown = select(0.0, ys.b - ys.a, ys.which == 2u);
+    return vec4f(vec3f(0.5 + shown), 1);
+  }
+  if (view == 6u) {
+    // Filter change: everything the filters so far have changed, on luma.
+    // Nothing has been filtered while the tiles are decoding.
+    if (d.mode == 0u) {
+      return vec4f(0, 0, 0, 1);
     }
-    return vec4f(vec3f(abs(shown) * AMPLIFY), 1);
+    let size = vec2i(textureDimensions(reconY));
+    let rp = vec2i(floor(local * vec2f(size) / d.frameSize));
+    let recon = f32(textureLoad(reconY, clamp(rp, vec2i(0), size - 1), 0).r) / d.maxVal;
+    // Filters move pixels by only a few levels, so the change is amplified to be visible.
+    return vec4f(vec3f(abs(current(ys) - recon) * 8), 1);
   }
   var y = predValue(ys, view, 0.5);
   if (d.isAlpha != 0u) {

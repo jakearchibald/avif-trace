@@ -66,7 +66,7 @@ const VIEWS: (ViewButtonInfo | ViewButtonInfo[])[] = [
     ['palette', 'Palette', 'The palette colours of blocks that use one, without the residual'],
   ],
   ['residual', 'Residual', 'Reconstruction minus prediction (grey is zero)'],
-  ['diff', 'Filter change', 'What the current filter changed'],
+  ['diff', 'Filter change', 'What the filters so far have changed, amplified ×8 (black where nothing changed)'],
 ];
 
 /** The parts of each joined set, in the order they're named in a PlaneView. */
