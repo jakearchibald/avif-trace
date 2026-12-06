@@ -133,10 +133,9 @@ export async function openFile(f: LoadedFile) {
     } else {
       status.value = null;
       result.value = data.result;
-      // Start at the first tile step, which is where it gets interesting.
+      // Start at the end, showing the final image.
       const tl = data.result.timeline;
-      const firstBlock = tl.kind.indexOf(StepKind.Block);
-      step.value = Math.max(0, firstBlock - 1);
+      step.value = tl.count - 1;
       fitRequest.value++;
       console.info(`Traced in ${Math.round(data.ms)} ms: ${tl.count} steps, ${tl.totalBits / 8} bytes.`);
     }
@@ -156,6 +155,9 @@ let raf = 0;
 effect(() => {
   cancelAnimationFrame(raf);
   if (!playing.value) return;
+  // Playing from the end (where a file opens) starts again from the beginning.
+  const tl = timeline.peek();
+  if (tl && step.peek() >= tl.count - 1) step.value = 0;
   let last = performance.now();
   let carry = 0;
   const tick = (now: number) => {
