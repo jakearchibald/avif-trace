@@ -68,7 +68,7 @@ export function modeColour(yMode: number, flags: { palette: boolean; intrabc: bo
   if (flags.palette) return rgba(255, 200, 0, 0.55);
   if (flags.filterIntra) return rgba(255, 120, 40, 0.5);
   if (yMode === 0) return rgba(120, 120, 120, 0.4);
-  if (isDirectional(yMode)) return hsl(MODE_ANGLE[yMode] * 1.5, 0.7, 0.55, 0.45);
+  if (isDirectional(yMode)) return rgba(100, 120, 255, 0.5);
   if (yMode >= 9 && yMode <= 11) return rgba(80, 220, 120, 0.45);
   if (yMode === 12) return rgba(200, 120, 255, 0.5);
   return rgba(255, 255, 255, 0.3);
@@ -76,7 +76,7 @@ export function modeColour(yMode: number, flags: { palette: boolean; intrabc: bo
 
 export const MODE_LEGEND: [string, number][] = [
   ['DC', modeColour(0, { palette: false, intrabc: false, inter: false, filterIntra: false })],
-  ['Directional (hue = angle)', hsl(135, 0.7, 0.55, 0.8)],
+  ['Directional', rgba(100, 120, 255, 0.8)],
   ['Smooth', rgba(80, 220, 120, 0.8)],
   ['Paeth', rgba(200, 120, 255, 0.8)],
   ['Filter intra', rgba(255, 120, 40, 0.8)],
