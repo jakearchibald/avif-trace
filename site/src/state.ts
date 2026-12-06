@@ -55,7 +55,7 @@ export type OverlayId =
   | 'cdef'
   | 'lr'
   | 'tiles';
-export const overlays = signal<ReadonlySet<OverlayId>>(new Set(['blocks']));
+export const overlays = signal<ReadonlySet<OverlayId>>(new Set());
 
 export function toggleOverlay(id: OverlayId) {
   const next = new Set(overlays.value);
