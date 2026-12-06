@@ -51,7 +51,6 @@ export type OverlayId =
   | 'txtype'
   | 'bits'
   | 'qindex'
-  | 'skip'
   | 'vectors'
   | 'deblock'
   | 'cdef'

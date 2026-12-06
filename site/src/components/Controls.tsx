@@ -87,7 +87,6 @@ const OVERLAYS: [OverlayId, string][] = [
   ['txtype', 'Residual mode'],
   ['bits', 'Bits'],
   ['qindex', 'qindex'],
-  ['skip', 'Skip'],
   ['vectors', 'Vectors'],
   ['deblock', 'Deblock edges'],
   ['cdef', 'CDEF'],

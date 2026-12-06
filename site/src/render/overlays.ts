@@ -340,13 +340,6 @@ export function buildOverlay(
       }
       break;
     }
-    case 'skip':
-      for (let i = bStart; i < bEnd; i++) {
-        if (!blocks[i * W.BLOCK + B.SKIP]) continue;
-        const [x0, y0, x1, y1] = blockRect(i);
-        out.push(X(x0), Y(y0), X(x1), Y(y1), rgba(40, 255, 120, 0.4), blockStep[i], Kind.Fill);
-      }
-      break;
     case 'vectors':
       for (let i = bStart; i < bEnd; i++) {
         const o = i * W.BLOCK;
