@@ -203,3 +203,33 @@ export function decodedResidual(res: TraceResult, r: Residual, bitDepth: number)
   const max = (1 << bitDepth) - 1;
   return Array.from(recon, (v, i) => (v < 0 || pred[i] < 0 || v === 0 || v === max ? null : v - pred[i]));
 }
+
+/**
+ * The order coefficients are coded in, as raster positions (column by column,
+ * like libaom stores them) of the coded area. libaom has these as tables; they
+ * follow simple rules, checked against every coded coefficient in
+ * residual.test.ts.
+ */
+export function scanOrder(w: number, h: number, txType: number): number[] {
+  const pos = (r: number, c: number) => c * h + r;
+  const out: number[] = [];
+  // V_DCT, V_ADST, V_FLIPADST transform columns only, so scan row by row; the
+  // H_ ones the reverse.
+  if (txType >= 10 && txType % 2 === 0) {
+    for (let r = 0; r < h; r++) for (let c = 0; c < w; c++) out.push(pos(r, c));
+    return out;
+  }
+  if (txType >= 11 && txType % 2 === 1) {
+    for (let c = 0; c < w; c++) for (let r = 0; r < h; r++) out.push(pos(r, c));
+    return out;
+  }
+  // Otherwise by anti-diagonal: alternating (zig-zag) for squares, down-left
+  // for tall blocks and up-right for wide ones.
+  for (let d = 0; d < w + h - 1; d++) {
+    const cells: number[] = [];
+    for (let r = Math.max(0, d - w + 1); r <= Math.min(h - 1, d); r++) cells.push(pos(r, d - r));
+    const up = w === h ? d % 2 === 0 : w > h;
+    out.push(...(up ? cells.reverse() : cells));
+  }
+  return out;
+}

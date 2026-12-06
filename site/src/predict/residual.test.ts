@@ -7,7 +7,7 @@ import { colourInfo } from '../render/colour.ts';
 import { TX_TYPES } from '../decode/av1.ts';
 import { example, loadModule } from '../test/load.ts';
 import { buildTimeline } from '../timeline.ts';
-import { decodedResidual, partialResidual, residualOf } from './residual.ts';
+import { decodedResidual, partialResidual, residualOf, scanOrder } from './residual.ts';
 
 async function load(name: string): Promise<TraceResult> {
   const mod = await loadModule();
@@ -47,4 +47,23 @@ describe('residual', () => {
       expect(bad).toEqual([]);
     });
   }
+
+  it('generates the scan orders libaom uses', async () => {
+    let checked = 0;
+    for (const name of ['fox-content-width.avif', 'mdn-light.avif']) {
+      const res = await load(name);
+      res.traces.forEach((trace, image) => {
+        for (let i = 0; i < trace.arrays[V.TXB].length / W.TXB; i++) {
+          const r = residualOf(res, image, i);
+          if (!r) continue;
+          const scan = scanOrder(r.codedW, r.codedH, r.txType);
+          for (const c of r.coefs) {
+            expect(scan[c.scan]).toBe(c.u * r.codedH + c.v);
+            checked++;
+          }
+        }
+      });
+    }
+    expect(checked).toBeGreaterThan(10000);
+  });
 });

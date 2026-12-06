@@ -23,6 +23,38 @@ export interface SymbolRow {
   bits: number;
   category: string;
   source?: string;
+  /** The probability of each possible value, as the decoder modelled it when reading this symbol. */
+  probs?: number[];
+  /** For literals (plain bits): how many, each equally likely. */
+  literalBits?: number;
+}
+
+/**
+ * The distribution a symbol was read with. AV1 stores these as inverse CDFs
+ * in 15 bits, and the decoder also reserves a minimum range for every value
+ * (EC_MIN_PROB, 4, out of a range of 2¹⁵–2¹⁶), so even a value the CDF gives
+ * no chance can be coded, at about 13 bits. That minimum is modelled here at
+ * the range's geometric mean, so the probabilities are close, not exact.
+ */
+export function symbolDistribution(res: TraceResult, image: number, i: number): Pick<SymbolRow, 'probs' | 'literalBits'> {
+  const trace = res.traces[image];
+  const d = trace.arrays[V.DIST];
+  const at = trace.arrays[V.SYM][i * W.SYM + SYM.DIST];
+  const n = d[at];
+  // Literals (including zero-bit ones, which read nothing).
+  if (n <= 0) return { literalBits: -n };
+  const probs: number[] = [];
+  let prev = 0;
+  for (let k = 0; k < n - 1; k++) {
+    const word = d[at + 1 + (k >> 1)];
+    const icdf = k & 1 ? word >>> 16 : word & 0xffff;
+    const c = (32768 - icdf) / 32768;
+    probs.push(c - prev);
+    prev = c;
+  }
+  probs.push(1 - prev);
+  const min = 4 / (32768 * Math.SQRT2);
+  return { probs: probs.map((p) => p * (1 - n * min) + min) };
 }
 
 export function symbols(res: TraceResult, image: number, from: number, to: number): SymbolRow[] {
@@ -37,6 +69,7 @@ export function symbols(res: TraceResult, image: number, from: number, to: numbe
       bits: symbolBits(trace, i),
       category: info.category,
       source: info.source,
+      ...symbolDistribution(res, image, i),
     });
   }
   return rows;
@@ -67,6 +100,7 @@ export function headerReads(res: TraceResult, image: number, start: number, end:
       bits: rb[i + RB.NBITS],
       category: info.category,
       source: info.source,
+      ...symbolDistribution(res, image, i),
     });
   }
   return rows;

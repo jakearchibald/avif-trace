@@ -564,3 +564,273 @@ details.symbols summary {
   outline: 1px solid var(--line);
   vertical-align: -3px;
 }
+
+.odds {
+  display: flex;
+  width: 70px;
+  height: 10px;
+  margin-top: 2px;
+  background: #23262d;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.odds i {
+  display: block;
+  height: 100%;
+  background: #3a3f4b;
+  border-right: 1px solid var(--panel);
+}
+
+.odds i.chosen {
+  background: var(--accent);
+}
+
+.odds.literal i {
+  background: repeating-linear-gradient(90deg, #3a3f4b 0 3px, var(--panel) 3px 4px);
+}
+
+.partition-body {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 6px 0;
+}
+
+.partition-body canvas {
+  flex: none;
+}
+
+.partition .path {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.partition .shapes {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 6px;
+}
+
+.partition .shapes svg {
+  width: 22px;
+  height: 22px;
+}
+
+.partition .shapes rect {
+  fill: #23262d;
+  stroke: #5a6070;
+  stroke-width: 1;
+}
+
+.partition .shapes svg.on rect {
+  fill: rgba(255, 220, 0, 0.35);
+  stroke: #ffdc00;
+}
+
+.taps-row {
+  display: flex;
+  gap: 16px;
+}
+
+.taps {
+  margin: 0;
+}
+
+.taps line {
+  stroke: #5a6070;
+}
+
+.taps rect {
+  fill: var(--accent);
+}
+
+.taps rect.neg {
+  fill: #e09050;
+}
+
+.taps figcaption {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.notes li.fail {
+  color: #e09050;
+}
+
+.edge-plot {
+  display: block;
+  margin: 4px 0;
+}
+
+.edge-plot .reach {
+  fill: rgba(94, 162, 255, 0.1);
+}
+
+.edge-plot .edge {
+  stroke: #ffdc00;
+  stroke-dasharray: 3 2;
+}
+
+.edge-plot path {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.edge-plot path.before {
+  stroke: #7a8090;
+}
+
+.edge-plot path.after {
+  stroke: var(--accent);
+}
+
+.edge-plot circle.after {
+  fill: var(--accent);
+}
+
+.edge-plot text,
+.tap-grid text,
+.grid-layout text {
+  fill: var(--muted);
+  font: 10px ui-monospace, monospace;
+}
+
+.cdef-diagrams {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 6px 0;
+}
+
+.cdef-diagrams .notes {
+  margin: 0;
+}
+
+.compass circle {
+  fill: #16181d;
+  stroke: var(--line);
+}
+
+.compass line {
+  stroke: #3a3f4b;
+  stroke-width: 1.5;
+}
+
+.compass line.on {
+  stroke: #ffdc00;
+  stroke-width: 3;
+}
+
+.tap-grid rect {
+  fill: #16181d;
+}
+
+.tap-grid rect.centre {
+  fill: #e4e6eb;
+}
+
+.tap-grid rect.pri {
+  fill: var(--accent);
+}
+
+.tap-grid rect.sec {
+  fill: #e09050;
+}
+
+.tap-grid rect.both {
+  fill: #b0a0ff;
+}
+
+.copy-previews.plain canvas {
+  outline-color: var(--line);
+}
+
+.copy-previews.plain .arrow {
+  color: var(--muted);
+}
+
+.tap-grid text {
+  fill: #101216;
+}
+
+.grain-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.scaling {
+  margin: 0;
+}
+
+.scaling rect {
+  fill: #16181d;
+}
+
+.scaling polyline {
+  fill: none;
+  stroke-width: 1.5;
+}
+
+.scaling .y {
+  stroke: #e4e6eb;
+}
+
+.scaling .cb {
+  stroke: #5ea2ff;
+}
+
+.scaling .cr {
+  stroke: #ff6070;
+}
+
+.scaling figcaption,
+.transform-diagram figcaption {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.grid-layout rect {
+  fill: #1e2129;
+  stroke: #5a6070;
+}
+
+.grid-layout g.on rect {
+  fill: rgba(255, 220, 0, 0.3);
+  stroke: #ffdc00;
+}
+
+.grid-layout rect.output {
+  fill: none;
+  stroke: #e4e6eb;
+  stroke-dasharray: 4 3;
+}
+
+.transform-diagram {
+  margin: 6px 0;
+}
+
+.transform-diagram .before-after {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.transform-diagram rect.frame {
+  fill: #1e2129;
+  stroke: #5a6070;
+}
+
+.transform-diagram rect.crop {
+  fill: rgba(255, 220, 0, 0.2);
+  stroke: #ffdc00;
+}
+
+.transform-diagram text {
+  fill: var(--text);
+  font-weight: 700;
+  font-family: system-ui, sans-serif;
+}

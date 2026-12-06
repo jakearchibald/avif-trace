@@ -21,11 +21,13 @@ export const playing = signal(false);
 /** Steps per second when playing. */
 export const speed = signal(600);
 
-export type PlaneView = 'rgb' | 'y' | 'u' | 'v' | 'pred' | 'residual' | 'diff';
+/**
+ * 'pred' shows the prediction of blocks that don't use a palette, 'palette'
+ * the colours of blocks that do, and 'pred-palette' both.
+ */
+export type PlaneView = 'rgb' | 'y' | 'u' | 'v' | 'pred' | 'palette' | 'pred-palette' | 'residual' | 'diff';
 export const planeView = signal<PlaneView>('rgb');
 export const ghostOpacity = signal(0.25);
-/** Multiplier for residual and difference views. */
-export const gain = signal(4);
 
 export type OverlayId =
   | 'blocks'

@@ -1,9 +1,9 @@
 diff --git a/aom_dsp/aom_trace.h b/aom_dsp/aom_trace.h
 new file mode 100644
-index 0000000..0d9a985
+index 0000000..67c8ed4
 --- /dev/null
 +++ b/aom_dsp/aom_trace.h
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,123 @@
 +/*
 + * AVIF trace hooks. These are called from the decoder when CONFIG_TRACE is
 + * enabled, and implemented by the embedding application (avif-trace's
@@ -24,6 +24,13 @@ index 0000000..0d9a985
 +
 +struct aom_reader;
 +struct aom_read_bit_buffer;
++
++// The distribution the next symbol is read with: an inverse CDF (as AV1
++// stores them), a bool's probability of a one (out of 32768), or a literal of
++// `bits` equally likely bits.
++void aom_trace_dist(int nsymbs, const uint16_t *icdf);
++void aom_trace_dist_bool(int p_one);
++void aom_trace_dist_literal(int bits);
 +
 +// An entropy-coded symbol was read. `name` is the accounting name (the
 +// reading function), `file`/`line` the call site.
@@ -121,7 +128,7 @@ index 0000000..0d9a985
 +#endif  // CONFIG_TRACE
 +#endif  // AOM_AOM_DSP_AOM_TRACE_H_
 diff --git a/aom_dsp/bitreader.h b/aom_dsp/bitreader.h
-index cd4716b..644931c 100644
+index cd4716b..de5cc99 100644
 --- a/aom_dsp/bitreader.h
 +++ b/aom_dsp/bitreader.h
 @@ -37,18 +37,32 @@
@@ -163,16 +170,20 @@ index cd4716b..644931c 100644
  
  #ifdef __cplusplus
  extern "C" {
-@@ -101,7 +115,7 @@ static inline void aom_update_symb_counts(const aom_reader *r, int is_binary) {
+@@ -101,8 +115,11 @@ static inline void aom_update_symb_counts(const aom_reader *r, int is_binary) {
  }
  #endif
  
 -static inline int aom_read_(aom_reader *r, int prob ACCT_STR_PARAM) {
 +static inline int aom_read_(aom_reader *r, int prob ACCT_STR_PARAM TRACE_PARAM) {
    int p = (0x7FFFFF - (prob << 15) + prob) >> 8;
++#if CONFIG_TRACE
++  aom_trace_dist_bool(p);
++#endif
    int bit = od_ec_decode_bool_q15(&r->ec, p);
  
-@@ -143,30 +157,34 @@ static inline int aom_read_(aom_reader *r, int prob ACCT_STR_PARAM) {
+ #if CONFIG_BITSTREAM_DEBUG
+@@ -143,32 +160,42 @@ static inline int aom_read_(aom_reader *r, int prob ACCT_STR_PARAM) {
    if (ACCT_STR_NAME) aom_process_accounting(r, ACCT_STR_NAME);
    aom_update_symb_counts(r, 1);
  #endif
@@ -197,6 +208,9 @@ index cd4716b..644931c 100644
    int literal = 0, bit;
  
    for (bit = bits - 1; bit >= 0; bit--) literal |= aom_read_bit(r, NULL) << bit;
++#if CONFIG_TRACE
++  aom_trace_dist_literal(bits);
++#endif
  #if CONFIG_ACCOUNTING
    if (ACCT_STR_NAME) aom_process_accounting(r, ACCT_STR_NAME);
  #endif
@@ -209,8 +223,13 @@ index cd4716b..644931c 100644
 +                                int nsymbs ACCT_STR_PARAM TRACE_PARAM) {
    int symb;
    assert(cdf != NULL);
++#if CONFIG_TRACE
++  aom_trace_dist(nsymbs, cdf);
++#endif
    symb = od_ec_decode_cdf_q15(&r->ec, cdf, nsymbs);
-@@ -214,13 +232,14 @@ static inline int aom_read_cdf_(aom_reader *r, const aom_cdf_prob *cdf,
+ 
+ #if CONFIG_BITSTREAM_DEBUG
+@@ -214,13 +241,14 @@ static inline int aom_read_cdf_(aom_reader *r, const aom_cdf_prob *cdf,
    if (ACCT_STR_NAME) aom_process_accounting(r, ACCT_STR_NAME);
    aom_update_symb_counts(r, (nsymbs == 2));
  #endif

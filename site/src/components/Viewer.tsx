@@ -9,7 +9,6 @@ import type { TraceResult } from '../decode/trace-protocol.ts';
 import {
   error,
   fitRequest,
-  gain,
   ghost,
   ghostOpacity,
   hoverPos,
@@ -66,7 +65,6 @@ export function Viewer() {
         zoom: zoom.peek(),
         pan: pan.peek(),
         ghostOpacity: ghostOpacity.peek(),
-        gain: gain.peek(),
         overlays: overlays.peek(),
         highlight,
         marks,
@@ -137,7 +135,7 @@ export function Viewer() {
       }),
       effect(() => {
         // Subscribe to everything the drawing reads.
-        void [step.value, planeView.value, zoom.value, pan.value, ghostOpacity.value, gain.value, overlays.value, patch.value];
+        void [step.value, planeView.value, zoom.value, pan.value, ghostOpacity.value, overlays.value, patch.value];
         schedule();
       }),
     ];

@@ -12,8 +12,8 @@ struct Globals {
   viewScale: f32,
   ghostOpacity: f32,
   viewOffset: vec2f,
-  gain: f32,
-  planeView: u32, // 0 rgb, 1 y, 2 u, 3 v, 4 pred, 5 residual, 6 diff
+  pad0: f32,
+  planeView: u32, // 0 rgb, 1 y, 2 u, 3 v, 4 pred, 5 residual, 6 diff, 7 palette, 8 pred + palette
   dispToDec0: vec4f,
   dispToDec1: vec4f,
   decToDisp0: vec4f,
@@ -256,7 +256,11 @@ struct PlaneState {
   b: f32,
   // Which one is current: 0 none (not decoded yet), 1 A, 2 B.
   which: u32,
+  // Whether this pixel's block uses a palette for this plane (decode mode only).
+  palette: bool,
 }
+
+const PALETTE_BIT = 0x80000000u;
 
 fn planeState(p: u32, local: vec2f, bilinear: bool) -> PlaneState {
   var s: PlaneState;
@@ -267,7 +271,10 @@ fn planeState(p: u32, local: vec2f, bilinear: bool) -> PlaneState {
   if (d.mode == 0u) {
     let cell = vec2i(floor(la * planeScale(p))) >> vec2u(2);
     let o = orderAt(p, cell);
-    if (g.cursor < o.x) {
+    // The prediction step's top bit marks palette cells.
+    s.palette = (o.x & PALETTE_BIT) != 0u;
+    let predStep = o.x & ~PALETTE_BIT;
+    if (g.cursor < predStep) {
       s.which = 0u;
     } else if (g.cursor < o.y) {
       s.which = 1u;
@@ -285,6 +292,19 @@ fn planeState(p: u32, local: vec2f, bilinear: bool) -> PlaneState {
 fn current(s: PlaneState) -> f32 {
   return select(s.a, s.b, s.which == 2u);
 }
+
+// A plane's value in the given view: the prediction views show A for the
+// selected kind of block, and `excluded` for the other.
+fn predValue(s: PlaneState, view: u32, excluded: f32) -> f32 {
+  if (view != 4u && view != 7u && view != 8u) {
+    return current(s);
+  }
+  let shown = view == 8u || (view == 7u) == s.palette;
+  return select(excluded, s.a, shown);
+}
+
+// Residuals and filter changes are small, so they're amplified to be visible.
+const AMPLIFY = 4.0;
 
 @fragment
 fn fs_frame(@builtin(position) frag: vec4f) -> @location(0) vec4f {
@@ -308,12 +328,11 @@ fn fs_frame(@builtin(position) frag: vec4f) -> @location(0) vec4f {
     let diff = ys.b - ys.a;
     let shown = select(0.0, diff, ys.which == 2u);
     if (view == 5u) {
-      return vec4f(vec3f(0.5 + shown * g.gain), 1);
+      return vec4f(vec3f(0.5 + shown * AMPLIFY), 1);
     }
-    return vec4f(vec3f(abs(shown) * g.gain), 1);
+    return vec4f(vec3f(abs(shown) * AMPLIFY), 1);
   }
-  let useA = view == 4u;
-  let y = select(current(ys), ys.a, useA);
+  let y = predValue(ys, view, 0.5);
   if (d.isAlpha != 0u) {
     // Alpha is shown as coded: it doesn't go through the colour's range or matrix.
     return vec4f(vec3f(y), 1);
@@ -326,8 +345,8 @@ fn fs_frame(@builtin(position) frag: vec4f) -> @location(0) vec4f {
   let vs = planeState(2u, local, bilinear);
   // Chroma that isn't decoded yet shows as neutral grey.
   let neutral = -g.yuvRange.w / g.yuvRange.z;
-  var u = select(current(us), us.a, useA);
-  var v = select(current(vs), vs.a, useA);
+  var u = predValue(us, view, neutral);
+  var v = predValue(vs, view, neutral);
   if (us.which == 0u) { u = neutral; }
   if (vs.which == 0u) { v = neutral; }
   if (view == 1u) {

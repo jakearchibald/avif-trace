@@ -6,7 +6,7 @@
  * exactly what the decoder produced; colour conversion happens in the shader.
  * Textures and overlay buffers are created lazily and cached per file.
  */
-import { F, STAGE, V, W } from '../decode/trace-layout.ts';
+import { B, F, STAGE, T, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import type { Plane } from '../decode/trace.ts';
 import type { OverlayId, Patch, PlaneView } from '../state.ts';
@@ -22,7 +22,6 @@ export interface ViewState {
   zoom: number;
   pan: { x: number; y: number };
   ghostOpacity: number;
-  gain: number;
   overlays: ReadonlySet<OverlayId>;
   /** Extra highlight rects, in decoded coordinates. */
   highlight?: [number, number, number, number][];
@@ -42,7 +41,7 @@ export interface Mark {
 
 const MARK_KINDS = { fill: Kind.Fill, outline: Kind.Outline, line: Kind.Line };
 
-const PLANE_VIEWS: Record<PlaneView, number> = { rgb: 0, y: 1, u: 2, v: 3, pred: 4, residual: 5, diff: 6 };
+const PLANE_VIEWS: Record<PlaneView, number> = { rgb: 0, y: 1, u: 2, v: 3, pred: 4, residual: 5, diff: 6, palette: 7, 'pred-palette': 8 };
 
 const GLOBALS_BYTES = 272;
 const DRAW_BYTES = 96;
@@ -177,13 +176,23 @@ export class Renderer {
   }
 
   private configure() {
-    this.context.configure({
+    const config = (format: GPUTextureFormat): GPUCanvasConfiguration => ({
       device: this.device,
-      format: this.format,
+      format,
       alphaMode: 'opaque',
       colorSpace: this.canvasSpace,
-      toneMapping: { mode: this.hdr ? 'extended' : 'standard' },
+      toneMapping: { mode: this.hdr && format === 'rgba16float' ? 'extended' : 'standard' },
     });
+    try {
+      this.context.configure(config(this.format));
+    } catch (e) {
+      // Firefox doesn't support float canvases yet, so fall back to 8 bits,
+      // which loses HDR headroom. This happens in the constructor, before
+      // the pipelines (which target this format) are made.
+      if (this.format !== 'rgba16float') throw e;
+      this.format = navigator.gpu.getPreferredCanvasFormat();
+      this.context.configure(config(this.format));
+    }
   }
 
   private paramsBuffer(min: number, max: number) {
@@ -317,12 +326,13 @@ export class Renderer {
     let o = f.orders.get(key);
     if (!o) {
       const ft = f.res.timeline.sections[image].frames[frame];
-      o = ft.cells.map((c) => {
+      o = ft.cells.map((c, plane) => {
         const data = new Uint32Array(c.cols * c.rows * 2);
         for (let i = 0; i < c.cols * c.rows; i++) {
           data[i * 2] = c.pred[i];
           data[i * 2 + 1] = c.recon[i];
         }
+        markPalette(f.res, image, frame, plane, c.cols, c.rows, data);
         return this.uintTexture(Math.max(1, c.cols), Math.max(1, c.rows), 'rg32uint', data);
       });
       f.orders.set(key, o);
@@ -441,7 +451,7 @@ export class Renderer {
     const gf = new Float32Array(gBuf);
     const gu = new Uint32Array(gBuf);
     gf.set([this.canvas.width, this.canvas.height, state.zoom * dpr, state.ghostOpacity], 0);
-    gf.set([state.pan.x * dpr, state.pan.y * dpr, state.gain], 4);
+    gf.set([state.pan.x * dpr, state.pan.y * dpr], 4);
     gu[7] = PLANE_VIEWS[state.view];
     const setAffine = (at: number, m: Affine) => {
       gf.set([m[0], m[1], m[2], 0], at);
@@ -543,5 +553,26 @@ export class Renderer {
     }
     pass.end();
     this.device.queue.submit([encoder.finish()]);
+  }
+}
+
+/**
+ * Sets the top bit of the prediction step for cells of palette blocks, so the
+ * prediction views can tell them apart. Luma and chroma palettes are separate.
+ */
+function markPalette(res: TraceResult, image: number, frame: number, plane: number, cols: number, rows: number, data: Uint32Array) {
+  const trace = res.traces[image];
+  const fr = trace.arrays[V.FRAME].subarray(frame * W.FRAME, (frame + 1) * W.FRAME);
+  const txbs = trace.arrays[V.TXB];
+  const blocks = trace.arrays[V.BLOCK];
+  for (let i = fr[V.TXB] / W.TXB; i < fr[F.ENDS + V.TXB] / W.TXB; i++) {
+    const o = i * W.TXB;
+    if (txbs[o + T.PLANE] !== plane || txbs[o + T.IS_INTER]) continue;
+    if (!blocks[txbs[o + T.BLOCK] * W.BLOCK + (plane ? B.PAL_UV : B.PAL_Y)]) continue;
+    const x = txbs[o + T.X];
+    const y = txbs[o + T.Y];
+    const x1 = Math.min(cols, (x + txbs[o + T.W] + 3) >> 2);
+    const y1 = Math.min(rows, (y + txbs[o + T.H] + 3) >> 2);
+    for (let cy = y >> 2; cy < y1; cy++) for (let cx = x >> 2; cx < x1; cx++) data[(cy * cols + cx) * 2] |= 0x80000000;
   }
 }

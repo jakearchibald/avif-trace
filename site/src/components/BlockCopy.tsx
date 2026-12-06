@@ -1,36 +1,10 @@
-import { useEffect, useMemo, useRef } from 'preact/hooks';
+import { useMemo } from 'preact/hooks';
 import { BLOCK_SIZES } from '../decode/av1.ts';
 import { B, STAGE, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import { blockCopy, copyMatches, stagePixels } from '../predict/intrabc.ts';
 import { setStep } from '../state.ts';
-
-const PANEL = 104;
-
-function Preview({ image, label }: { image: ImageData | null; label: string }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const c = ref.current;
-    if (!c || !image) return;
-    const scale = Math.max(1, Math.floor(PANEL / Math.max(image.width, image.height)));
-    const dpr = window.devicePixelRatio || 1;
-    c.width = image.width * scale * dpr;
-    c.height = image.height * scale * dpr;
-    c.style.width = `${image.width * scale}px`;
-    c.style.height = `${image.height * scale}px`;
-    const tmp = new OffscreenCanvas(image.width, image.height);
-    tmp.getContext('2d')!.putImageData(image, 0, 0);
-    const ctx = c.getContext('2d')!;
-    ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(tmp, 0, 0, c.width, c.height);
-  }, [image]);
-  return (
-    <figure>
-      <canvas ref={ref} />
-      <figcaption>{label}</figcaption>
-    </figure>
-  );
-}
+import { Preview } from './Preview.tsx';
 
 function direction(dx: number, dy: number): string {
   const parts: string[] = [];

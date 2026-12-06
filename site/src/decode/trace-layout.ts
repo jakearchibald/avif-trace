@@ -20,11 +20,13 @@ export const V = {
   LR_INFO: 13,
   /** Per intra tx block, the neighbour pixels read: above[-1], above[0…], then left[0…]. */
   INTRA_EDGE: 14,
-  GRAIN: 15,
+  /** Per symbol, the distribution it was read with (see symbolDistribution). */
+  DIST: 15,
+  GRAIN: 16,
 } as const;
 
 export const W = {
-  SYM: 4,
+  SYM: 5,
   RB: 4,
   TILE: 8,
   PART: 6,
@@ -42,7 +44,7 @@ export const W = {
   GRAIN: 128,
 } as const;
 
-export const SYM = { SITE: 0, VALUE: 1, TELL_END: 2, TILE: 3 } as const;
+export const SYM = { SITE: 0, VALUE: 1, TELL_END: 2, TILE: 3, DIST: 4 } as const;
 export const RB = { SITE: 0, BIT_POS: 1, NBITS: 2, VALUE: 3 } as const;
 export const TILE = {
   FRAME: 0,

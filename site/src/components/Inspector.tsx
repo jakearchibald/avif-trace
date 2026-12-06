@@ -21,13 +21,17 @@ import { CATEGORY_LABELS, type Category } from '../decode/names.ts';
 import { B, F, T, V, W } from '../decode/trace-layout.ts';
 import type { TraceResult } from '../decode/trace-protocol.ts';
 import { COMPOSE_EXPLANATIONS } from '../explanations.ts';
-import { formatBits, headerReads, symbols } from '../inspect.ts';
+import { formatBits, headerReads, type SymbolRow, symbols } from '../inspect.ts';
 import { colourInfo, yuvToRgb } from '../render/colour.ts';
 import { framesAt } from '../render/scene.ts';
 import { hoverPos, planeView, result, step } from '../state.ts';
 import { StepKind, stepBits } from '../timeline.ts';
 import { BlockCopy } from './BlockCopy.tsx';
+import { GridLayout, TransformDiagram } from './Compose.tsx';
+import { FilterDetail } from './FilterDetail.tsx';
+import { InterPrediction } from './InterPrediction.tsx';
 import { Palette } from './Palette.tsx';
+import { Partition } from './Partition.tsx';
 import { PredictionSources } from './PredictionSources.tsx';
 import { ResidualBuild } from './ResidualBuild.tsx';
 import { frameAtPoint } from './Viewer.tsx';
@@ -163,6 +167,26 @@ function BitsLine({ res, s }: { res: TraceResult; s: number }) {
   );
 }
 
+function Odds({ row }: { row: SymbolRow }) {
+  if (row.literalBits !== undefined) {
+    return (
+      <span class="odds literal" title={`${row.literalBits} plain bit${row.literalBits === 1 ? '' : 's'}: every value is equally likely`}>
+        <i style={{ width: '100%' }} />
+      </span>
+    );
+  }
+  const probs = row.probs ?? [];
+  const p = probs[row.value] ?? 0;
+  const title = `${probs.length} possible values. ${row.value} had a ${(p * 100).toFixed(p < 0.1 ? 1 : 0)}% chance, so about ${(-Math.log2(Math.max(p, 1e-6))).toFixed(2)} bits.`;
+  return (
+    <span class="odds" title={title}>
+      {probs.map((q, k) => (
+        <i key={k} class={k === row.value ? 'chosen' : undefined} style={{ width: `${q * 100}%` }} />
+      ))}
+    </span>
+  );
+}
+
 function Symbols({ res, image, from, to }: { res: TraceResult; image: number; from: number; to: number }) {
   if (from < 0 || to <= from) return null;
   const list = symbols(res, image, from, to);
@@ -170,9 +194,33 @@ function Symbols({ res, image, from, to }: { res: TraceResult; image: number; fr
   return (
     <details class="symbols">
       <summary>Symbols ({list.length})</summary>
-      <FieldTable
-        fields={shown.map((s) => ({ name: s.name, value: String(s.value), bits: s.bits, title: s.source }))}
-      />
+      <p class="muted">
+        Each bar is the decoder’s model of how likely each value is, with the value read highlighted. A symbol costs
+        about −log₂ of its probability, so an expected value is almost free and a surprising one costs several bits. The
+        model adapts as values are read. Hover a bar for the numbers.
+      </p>
+      <table class="fields">
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>Value</th>
+            <th>Odds</th>
+            <th>Bits</th>
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((r, i) => (
+            <tr key={i} title={r.source}>
+              <td>{r.name}</td>
+              <td>{r.value}</td>
+              <td>
+                <Odds row={r} />
+              </td>
+              <td class="num">{Number.isInteger(r.bits) ? r.bits : r.bits.toFixed(2)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
       {list.length > shown.length ? <p class="muted">…and {list.length - shown.length} more.</p> : null}
     </details>
   );
@@ -245,6 +293,7 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
               ['Size', `${item.data.length} bytes`],
             ]}
           />
+          <GridLayout res={res} item={item} />
         </>
       );
     }
@@ -256,6 +305,7 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
         <>
           <BitsLine res={res} s={s} />
           <Rows rows={[['OBU', `${obu.typeName}, ${obu.end - obu.start} bytes`]]} />
+          {res.coded[image]?.cell ? <GridLayout res={res} item={res.coded[image].item} /> : null}
           <FieldTable
             fields={[
               ...obu.fields.map((f) => ({ name: f.name, value: fieldValue(f), bits: f.bitLength })),
@@ -270,6 +320,7 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
         <>
           <BitsLine res={res} s={s} />
           <Rows rows={blockRows(res, image, ref)} />
+          <Partition res={res} image={image} block={ref} />
           <Palette res={res} image={image} block={ref} />
           {isIntraCoded(res, image, ref) ? (
             <p class="muted">The prediction itself is shown at each transform block’s prediction step, which come next.</p>
@@ -285,7 +336,7 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
           {intrabc ? (
             <BlockCopy res={res} image={image} block={ref} />
           ) : (
-            <p>The block’s prediction is made from a reference frame (here, the previous layer), using its motion vector.</p>
+            <InterPrediction res={res} image={image} block={ref} />
           )}
           <Rows rows={blockRows(res, image, ref)} />
         </>
@@ -307,7 +358,10 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
           </p>
           <BitsLine res={res} s={s} />
           <Symbols res={res} image={image} from={tl.symStart[s]} to={tl.symEnd[s]} />
-          {!t[o + T.IS_INTER] ? <PredictionSources res={res} image={image} txb={ref} /> : <BlockCopy res={res} image={image} block={t[o + T.BLOCK]} />}
+          {/* The prediction has its own step before the residual, so only show it there. */}
+          {isPred ? (
+            !t[o + T.IS_INTER] ? <PredictionSources res={res} image={image} txb={ref} /> : <BlockCopy res={res} image={image} block={t[o + T.BLOCK]} />
+          ) : null}
           {!isPred && t[o + T.EOB] > 0 ? <ResidualBuild key={`${image}/${ref}`} res={res} image={image} txb={ref} step={s} /> : null}
         </>
       );
@@ -318,16 +372,18 @@ function StepDetails({ res, s }: { res: TraceResult; s: number }) {
         <>
           {kind === StepKind.FilterRow ? <p class="muted">Rows {ref * 64}–{ref * 64 + 63}.</p> : null}
           <Rows rows={filterRows(res, image, tl.frame[s], stage.kind)} />
+          <FilterDetail res={res} s={s} />
         </>
       );
     case StepKind.Grain:
-      return <p>Film grain is synthesised and added to the output (it isn’t part of the reference frame).</p>;
+      return <FilterDetail res={res} s={s} />;
     case StepKind.Compose: {
       const op = tl.composeOps[ref];
       return (
         <>
           <p>{COMPOSE_EXPLANATIONS[op]}</p>
           {op === 'yuv-rgb' ? <YuvMatrix res={res} /> : null}
+          {op === 'clap' || op === 'irot' || op === 'imir' ? <TransformDiagram res={res} op={op} /> : null}
         </>
       );
     }

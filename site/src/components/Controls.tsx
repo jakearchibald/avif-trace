@@ -3,7 +3,6 @@ import { MODE_LEGEND } from '../render/overlays.ts';
 import {
   file,
   fitRequest,
-  gain,
   ghostOpacity,
   openExample,
   openFile,
@@ -57,7 +56,8 @@ const VIEWS: [PlaneView, string, string][] = [
   ['y', 'Y', 'Luma only'],
   ['u', 'U', 'Blue-difference chroma only'],
   ['v', 'V', 'Red-difference chroma only'],
-  ['pred', 'Prediction', 'Only the prediction, without the residual'],
+  ['pred', 'Prediction', 'Only the prediction (of blocks that don’t use a palette), without the residual'],
+  ['palette', 'Palette', 'Only the palette colours of blocks that use one, without the residual'],
   ['residual', 'Residual', 'Reconstruction minus prediction (grey is zero)'],
   ['diff', 'Filter change', 'What the current filter changed'],
 ];
@@ -79,8 +79,6 @@ const OVERLAYS: [OverlayId, string][] = [
 export function ViewControls() {
   const zoomLabel = useComputed(() => `${Math.round(zoom.value * 100)}%`);
   const ghostValue = useComputed(() => String(ghostOpacity.value));
-  const gainValue = useComputed(() => String(gain.value));
-  const gainLabel = useComputed(() => `×${gain.value}`);
   return (
     <div class="view-controls">
       <div class="group" role="radiogroup" aria-label="Plane view">
@@ -105,19 +103,6 @@ export function ViewControls() {
           title="Opacity of the browser’s own decode, drawn behind"
         />
       </label>
-      <label>
-        Gain
-        <input
-          type="range"
-          min="1"
-          max="32"
-          step="1"
-          value={gainValue}
-          onInput={(e) => (gain.value = Number((e.currentTarget as HTMLInputElement).value))}
-          title="Amplifies the residual and filter-change views"
-        />
-        <span>{gainLabel}</span>
-      </label>
       <button type="button" onClick={() => fitRequest.value++} title="Fit the image to the view">
         Fit
       </button>
@@ -126,10 +111,29 @@ export function ViewControls() {
   );
 }
 
+// Prediction and palette can be shown together: while one is on, the other toggles.
+const PRED_PARTS: Partial<Record<PlaneView, ('pred' | 'palette')[]>> = {
+  pred: ['pred'],
+  palette: ['palette'],
+  'pred-palette': ['pred', 'palette'],
+};
+
+function clickView(id: PlaneView) {
+  const current = PRED_PARTS[planeView.value];
+  if (!current || (id !== 'pred' && id !== 'palette')) {
+    planeView.value = id;
+    return;
+  }
+  const parts = current.includes(id) ? current.filter((p) => p !== id) : [...current, id];
+  // Turning off the only one does nothing.
+  if (!parts.length) return;
+  planeView.value = parts.length === 2 ? 'pred-palette' : parts[0];
+}
+
 function ViewButton({ id, label, title }: { id: PlaneView; label: string; title: string }) {
-  const pressed = useComputed(() => planeView.value === id);
+  const pressed = useComputed(() => planeView.value === id || !!PRED_PARTS[planeView.value]?.includes(id as 'pred'));
   return (
-    <button type="button" role="radio" aria-checked={pressed} title={title} onClick={() => (planeView.value = id)}>
+    <button type="button" role="radio" aria-checked={pressed} title={title} onClick={() => clickView(id)}>
       {label}
     </button>
   );

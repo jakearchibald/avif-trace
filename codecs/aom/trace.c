@@ -52,7 +52,7 @@ static void vec_free(Vec *v) {
 
 // Record widths, in int32s. Keep in sync with trace-layout.ts.
 enum {
-  SYM_W = 4,     // site, value, tell_end_q3, tile
+  SYM_W = 5,     // site, value, tell_end_q3, tile, dist offset
   RB_W = 4,      // site, bit_pos, nbits, value
   TILE_W = 8,    // frame, mi_row_start, mi_col_start, byte_offset, byte_size,
                  // sym_start, init_tell_q3, reserved
@@ -86,6 +86,7 @@ enum {
               // ep, xqd0, xqd1 (20)
   V_INTRA_EDGE,  // per intra tx block: the neighbour pixels read (see
                  // aom_trace_intra)
+  V_DIST,  // per symbol: the distribution it was read with (see aom_trace_dist)
   V_COUNT
 };
 
@@ -241,6 +242,29 @@ void aom_trace_stage(int stage, const void *frame_buffer) {
 // ---------------------------------------------------------------------------
 // Symbols and header bits.
 
+// The distribution the next traced symbol is read with. Readers set it just
+// before decoding; aom_trace_symbol records it. Literals and plain bits set it
+// too, after any inner reads.
+static int dist_n;  // symbols, or minus the bit count for literals
+static uint16_t dist_icdf[16];
+
+void aom_trace_dist(int nsymbs, const uint16_t *icdf) {
+  if (!tracing) return;
+  dist_n = nsymbs;
+  for (int i = 0; i < nsymbs - 1 && i < 16; i++) dist_icdf[i] = icdf[i];
+}
+
+void aom_trace_dist_bool(int p_one) {
+  if (!tracing) return;
+  dist_n = 2;
+  dist_icdf[0] = (uint16_t)p_one;
+}
+
+void aom_trace_dist_literal(int bits) {
+  if (!tracing) return;
+  dist_n = -bits;
+}
+
 void aom_trace_symbol(const struct aom_reader *r, const char *name, int value,
                       const char *file, int line) {
   if (!tracing) return;
@@ -249,6 +273,14 @@ void aom_trace_symbol(const struct aom_reader *r, const char *name, int value,
   s[1] = value;
   s[2] = (int32_t)aom_reader_tell_frac(r);
   s[3] = cur_tile;
+  s[4] = vecs[V_DIST].len;
+  // A header (the count), then the inverse CDF (32768 − cumulative
+  // probability, 15-bit) for all but the last symbol, two per entry.
+  const int vals = dist_n > 1 ? dist_n - 1 : 0;
+  int32_t *d = vec_push(&vecs[V_DIST], 1 + (vals + 1) / 2);
+  d[0] = dist_n;
+  for (int i = 0; i < vals; i += 2)
+    d[1 + i / 2] = dist_icdf[i] | (i + 1 < vals ? dist_icdf[i + 1] << 16 : 0);
 }
 
 static int rb_pos(const struct aom_read_bit_buffer *rb) {

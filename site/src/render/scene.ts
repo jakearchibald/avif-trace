@@ -48,9 +48,9 @@ export interface Geometry {
   finalSize: [number, number];
 }
 
-type Transform = { op: 'clap' | 'irot' | 'imir'; m: Affine; size: [number, number] };
+export type Transform = { op: 'clap' | 'irot' | 'imir'; m: Affine; size: [number, number] };
 
-function transforms(avif: AvifImage, size: [number, number]): Transform[] {
+export function transforms(avif: AvifImage, size: [number, number]): Transform[] {
   const out: Transform[] = [];
   let [w, h] = size;
   const clap = avif.props.clap;
@@ -139,7 +139,7 @@ export function finalStage(res: TraceResult, image: number, frame: number): numb
 function frameState(res: TraceResult, ft: FrameTimeline, step: number, view: string): Omit<FrameDraw, 'offset' | 'size' | 'isAlpha'> {
   const base = { image: ft.image, frame: ft.frame, ft, wipeY: 0 };
   // The prediction and residual views always compare prediction with reconstruction.
-  if (view === 'pred' || view === 'residual') return { ...base, a: STAGE.PRED, b: STAGE.RECON, mode: 0 };
+  if (view === 'pred' || view === 'palette' || view === 'pred-palette' || view === 'residual') return { ...base, a: STAGE.PRED, b: STAGE.RECON, mode: 0 };
   if (step < ft.tileStepEnd) return { ...base, a: STAGE.PRED, b: STAGE.RECON, mode: 0 };
   let before: number = STAGE.RECON;
   const stages = res.traces[ft.image].frames[ft.frame].stages;
