@@ -37,6 +37,13 @@ button:hover,
   border-color: #4a5060;
 }
 
+button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+  border-color: var(--line);
+}
+
 button[aria-pressed='true'],
 button[aria-checked='true'] {
   background: #2c4a78;

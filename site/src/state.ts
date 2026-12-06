@@ -1,4 +1,5 @@
 /** App state, as signals. */
+import { unavailable, viewAvailable } from './available.ts';
 import { computed, effect, signal } from '@preact/signals';
 import type { TraceResponse, TraceResult } from './decode/trace-protocol.ts';
 import { StepKind } from './timeline.ts';
@@ -133,6 +134,12 @@ export async function openFile(f: LoadedFile) {
     } else {
       status.value = null;
       result.value = data.result;
+      // Turn off views and overlays that have nothing to show for this file.
+      const u = unavailable(data.result);
+      if (!viewAvailable(u, planeView.value)) planeView.value = 'rgb';
+      if ([...overlays.value].some((id) => u.overlays.has(id))) {
+        overlays.value = new Set([...overlays.value].filter((id) => !u.overlays.has(id)));
+      }
       // Start at the end, showing the final image.
       const tl = data.result.timeline;
       step.value = tl.count - 1;

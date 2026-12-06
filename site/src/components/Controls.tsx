@@ -1,4 +1,5 @@
 import { useComputed } from '@preact/signals';
+import { unavailable } from '../available.ts';
 import { heat, heatScale, MODE_LEGEND } from '../render/overlays.ts';
 import {
   file,
@@ -151,8 +152,11 @@ function clickView(id: PlaneView) {
 
 function ViewButton({ id, label, title }: { id: PlaneView; label: string; title: string }) {
   const pressed = useComputed(() => partsOf(planeView.value).includes(id));
+  const why = useComputed(() => (result.value ? unavailable(result.value).views.get(id) : undefined));
+  const shownTitle = useComputed(() => why.value ?? title);
+  const disabled = useComputed(() => !!why.value);
   return (
-    <button type="button" aria-pressed={pressed} title={title} onClick={() => clickView(id)}>
+    <button type="button" aria-pressed={pressed} title={shownTitle} disabled={disabled} onClick={() => clickView(id)}>
       {label}
     </button>
   );
@@ -160,8 +164,10 @@ function ViewButton({ id, label, title }: { id: PlaneView; label: string; title:
 
 function OverlayToggle({ id, label }: { id: OverlayId; label: string }) {
   const on = useComputed(() => overlays.value.has(id));
+  const why = useComputed(() => (result.value ? unavailable(result.value).overlays.get(id) : undefined));
+  const disabled = useComputed(() => !!why.value);
   return (
-    <button type="button" aria-pressed={on} onClick={() => toggleOverlay(id)}>
+    <button type="button" aria-pressed={on} title={why} disabled={disabled} onClick={() => toggleOverlay(id)}>
       {label}
     </button>
   );
