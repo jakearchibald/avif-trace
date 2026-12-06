@@ -5,5 +5,9 @@
   // Static assets only: `pnpm build` writes the site to dist/.
   "assets": {
     "directory": "./dist"
-  }
+  },
+  // Cloudflare creates the DNS record and certificate for a custom domain on deploy.
+  "routes": [
+    { "pattern": "avif-trace.jakearchibald.com", "custom_domain": true }
+  ]
 }

@@ -21,7 +21,7 @@ Items marked **(Q)** are open questions. Items marked **(assumed)** are defaults
 This mirrors motion-still:
 
 - pnpm (never npm/npx, enforced by `devEngines`), Vite with `root: 'site'` and `outDir: '../dist'`, `@preact/preset-vite`, `@preact/signals` and TypeScript.
-- `wrangler.jsonc` with `assets.directory: ./dist` and no Worker script. It serves static assets only.
+- `wrangler.jsonc` with `assets.directory: ./dist` and no Worker script. It serves static assets only, on the custom domain `avif-trace.jakearchibald.com`.
 - `site/public/_headers`: hashed assets are immutable; `index.html` is `no-cache`.
 - Scripts: `dev`, `build`, `typecheck`, `test` (Vitest), `preview` (`vite build && wrangler dev`) and `release`.
 - Signals are used as in motion-still: avoid reading `.value` during render, and pass signals directly to text and attributes.
