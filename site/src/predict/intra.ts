@@ -197,8 +197,12 @@ export interface IntraPrediction {
   predicted: Int32Array;
   /** Paeth: which neighbour each pixel took (0 left, 1 above, 2 above-left). */
   paeth?: Uint8Array;
-  /** CFL: the luma term added to each pixel, and the luma area it came from (luma plane coordinates). */
-  cfl?: { alphaQ3: number; term: Int32Array; luma: [number, number, number, number] };
+  /**
+   * CFL: the DC prediction it starts from, the luma subsampled to the chroma
+   * block's size and its average (both in ⅛ units), the luma term added to
+   * each pixel, and the luma area it came from (luma plane coordinates).
+   */
+  cfl?: { alphaQ3: number; dc: Int32Array; lumaQ3: Int32Array; lumaAvgQ3: number; term: Int32Array; luma: [number, number, number, number] };
   /** Notes on how the edge was built, for the explanation. */
   notes: string[];
 }
@@ -573,14 +577,16 @@ function applyCfl(
   for (const v of q3) sum += v;
   const avg = sum >> Math.log2(count);
   const term = new Int32Array(count);
+  const dc = new Int32Array(count);
   const max = (1 << bitDepth) - 1;
   for (let i = 0; i < count; i++) {
+    dc[i] = out[i].v;
     const scaled = alphaQ3 * (q3[i] - avg);
     // ROUND_POWER_OF_TWO_SIGNED(scaled, 6)
     term[i] = scaled < 0 ? -((-scaled + 32) >> 6) : (scaled + 32) >> 6;
     out[i] = { v: Math.max(0, Math.min(max, out[i].v + term[i])), w: out[i].w };
   }
-  p.cfl = { alphaQ3, term, luma: [lx, ly, p.w << ssX, p.h << ssY] };
+  p.cfl = { alphaQ3, dc, lumaQ3: q3, lumaAvgQ3: avg, term, luma: [lx, ly, p.w << ssX, p.h << ssY] };
 }
 
 /** The decoder's own prediction of a tx block, from the prediction snapshot. */

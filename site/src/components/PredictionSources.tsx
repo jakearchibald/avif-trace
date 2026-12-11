@@ -6,6 +6,7 @@ import { predictionFor } from '../predict/at-step.ts';
 import { capturedPrediction, type IntraPrediction } from '../predict/intra.ts';
 import { FilterIntra } from './FilterIntra.tsx';
 import { Palette } from './Palette.tsx';
+import { Preview } from './Preview.tsx';
 
 const SIZE = 340;
 const LANE = 26;
@@ -231,6 +232,7 @@ export function PredictionSources({ res, image, txb }: { res: TraceResult; image
         </ul>
       ) : null}
       {p.filterMode !== 5 ? <FilterIntra p={p} pixel={pixel} /> : null}
+      {p.cfl ? <CflBuild p={p} max={maxValue} /> : null}
       {pixel !== null ? (
         <table class="fields">
           <thead>
@@ -259,5 +261,45 @@ export function PredictionSources({ res, image, txb }: { res: TraceResult; image
         </table>
       ) : null}
     </div>
+  );
+}
+
+/** Values from 0 to max as a grey image. */
+function greyImage(w: number, h: number, values: ArrayLike<number>, max: number) {
+  const img = new ImageData(w, h);
+  for (let i = 0; i < w * h; i++) {
+    const g = Math.max(0, Math.min(255, Math.round((values[i] / max) * 255)));
+    img.data.set([g, g, g, 255], i * 4);
+  }
+  return img;
+}
+
+/** Chroma from luma: a flat DC prediction, plus α × the luma's detail. */
+function CflBuild({ p, max }: { p: IntraPrediction; max: number }) {
+  const cfl = p.cfl!;
+  const images = useMemo(
+    () => ({
+      dc: greyImage(p.w, p.h, cfl.dc, max),
+      luma: greyImage(p.w, p.h, Array.from(cfl.lumaQ3, (v) => v / 8), max),
+      out: greyImage(p.w, p.h, p.predicted, max),
+    }),
+    [p, max],
+  );
+  const alpha = cfl.alphaQ3 / 8;
+  return (
+    <>
+      <div class="copy-previews plain">
+        <Preview image={images.dc} label={`DC (${cfl.dc[0]})`} size={84} />
+        <span class="arrow">+</span>
+        <Preview image={images.luma} label={`Luma × ${alpha}`} size={84} />
+        <span class="arrow">=</span>
+        <Preview image={images.out} label="Prediction" size={84} />
+      </div>
+      <p class="muted">
+        The luma is the block’s reconstructed luma, averaged down to the chroma size. Its own average is subtracted,
+        so only its detail is added: where the luma is brighter than average, this chroma goes{' '}
+        {alpha >= 0 ? 'up' : 'down'} by {Math.abs(alpha)} for each level of luma.
+      </p>
+    </>
   );
 }

@@ -23,8 +23,7 @@ import type { TraceResult } from '../decode/trace-protocol.ts';
 import { COMPOSE_EXPLANATIONS } from '../explanations.ts';
 import { formatBits, headerReads, type SymbolRow, symbols } from '../inspect.ts';
 import { colourInfo, yuvToRgb } from '../render/colour.ts';
-import { framesAt } from '../render/scene.ts';
-import { hoverPos, planeView, result, step } from '../state.ts';
+import { result, step } from '../state.ts';
 import { StepKind, stepBits } from '../timeline.ts';
 import { BlockCopy } from './BlockCopy.tsx';
 import { GridLayout, TransformDiagram } from './Compose.tsx';
@@ -34,7 +33,6 @@ import { Palette } from './Palette.tsx';
 import { Partition } from './Partition.tsx';
 import { PredictionSources } from './PredictionSources.tsx';
 import { ResidualBuild } from './ResidualBuild.tsx';
-import { frameAtPoint } from './Viewer.tsx';
 
 type Row = [string, ComponentChildren];
 
@@ -413,27 +411,6 @@ function YuvMatrix({ res }: { res: TraceResult }) {
   );
 }
 
-function Hovered({ res }: { res: TraceResult }) {
-  const info = useComputed(() => {
-    const h = hoverPos.value;
-    if (!h) return null;
-    const draws = framesAt(res, Math.min(step.value, res.timeline.count - 1), planeView.value);
-    const hit = frameAtPoint(res, draws, h.x, h.y);
-    if (!hit) return null;
-    return { image: hit.draw.image, block: hit.block, x: Math.floor(hit.x), y: Math.floor(hit.y) };
-  });
-  const v = info.value;
-  if (!v) return <p class="muted">Hover over the image to see the block under the pointer. Click a block to jump to it.</p>;
-  return (
-    <>
-      <h2>
-        Under the pointer ({v.x}, {v.y})
-      </h2>
-      {v.block >= 0 ? <Rows rows={blockRows(res, v.image, v.block)} /> : <p class="muted">No block here.</p>}
-    </>
-  );
-}
-
 export function Inspector() {
   const res = result.value;
   if (!res) return null;
@@ -447,9 +424,6 @@ function InspectorInner({ res }: { res: TraceResult }) {
       <section>
         <h2>This step</h2>
         <StepDetails res={res} s={s.value} />
-      </section>
-      <section>
-        <Hovered res={res} />
       </section>
     </div>
   );

@@ -2,13 +2,13 @@ import { useEffect, useRef } from 'preact/hooks';
 
 const PANEL = 104;
 
-/** A small image, scaled up to about PANEL pixels without smoothing. */
-export function Preview({ image, label }: { image: ImageData | null; label: string }) {
+/** A small image, scaled up to about `size` pixels without smoothing. */
+export function Preview({ image, label, size = PANEL }: { image: ImageData | null; label: string; size?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
     if (!c || !image) return;
-    const scale = Math.max(1, Math.floor(PANEL / Math.max(image.width, image.height)));
+    const scale = Math.max(1, Math.floor(size / Math.max(image.width, image.height)));
     const dpr = window.devicePixelRatio || 1;
     c.width = image.width * scale * dpr;
     c.height = image.height * scale * dpr;
@@ -19,7 +19,7 @@ export function Preview({ image, label }: { image: ImageData | null; label: stri
     const ctx = c.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(tmp, 0, 0, c.width, c.height);
-  }, [image]);
+  }, [image, size]);
   return (
     <figure>
       <canvas ref={ref} />
